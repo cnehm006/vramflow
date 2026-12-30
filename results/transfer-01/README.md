@@ -1,10 +1,10 @@
-# Experiment 01 · host and device transfers
+# Host and GPU transfers on an RTX 4090 Laptop GPU
 
-**Question.** For a single transfer on a laptop GPU, how much do page locking and the asynchronous copy API affect the time until data is ready?
+For a 16 MiB upload, pinning the host buffer brought median completion time down from about 2.1 ms to 1.4 ms. The same pattern held for downloads.
 
-**Takeaway.** Pinned memory increased effective throughput for the 16 MiB payload in both directions. Asynchronous submission with pinned memory freed the CPU early. Switching APIs alone had little effect on the median completion time of those pinned copies. The measurements do not establish that transfers overlap model compute.
+Once the buffer was pinned, switching to `cudaMemcpyAsync` barely changed how long the copy took. What changed was how soon the CPU could get back to work.
 
-## Evidence
+## Comparing the two runs
 
 The two sweeps used the [same source](https://github.com/cnehm006/vramflow/tree/53b422c0f6bd9fffcd1d8f5961325fef195eca25) on an RTX 4090 Laptop GPU, driver 591.86, CUDA runtime 12.9, and Ubuntu 24.04 on WSL2. Both ran on AC power with the Windows Balanced profile. Run B used a clean clone and a fresh build using the same verified CUDA archives.
 
@@ -23,9 +23,13 @@ Each sweep tested three payload sizes, two memory types, two API choices and two
 
 ### Why the scheduler needs a completion signal
 
-For 16 MiB from pinned host memory, the asynchronous call returned in a median of 18.96 µs in A and 15.99 µs in B. Observed completion took 1,405.53 µs and 1,383.88 µs respectively. A future allocator must keep that source buffer alive and unchanged until the transfer completes. A consumer on another stream must wait for the copy's completion event.
+In run A, the median asynchronous call for a 16 MiB upload from pinned memory returned after 18.96 µs. Including the wait for the stream, the median was 1,405.53 µs. Run B gave a similar result at 15.99 µs and 1,383.88 µs.
 
-Payload size matters. At 4 KiB, the same route delivered only 0.081 and 0.093 GB/s. Fixed overheads, including synchronization, matter much more at that size. Measure block sizes and batching before using the large-copy throughput to predict token latency.
+Returning the buffer to the pool as soon as the call returns would let another request overwrite it while the copy is still in flight. The allocator needs to keep that buffer intact until the copy finishes. If another stream reads the destination, it needs to wait on the copy's completion event too.
+
+### Small copies
+
+At 4 KiB, the same route delivered just 0.081 and 0.093 GB/s. Fixed costs such as synchronization take up a larger share of the time at that size. Before choosing a KV block size, it’s worth comparing a batch of small copies with one larger transfer of the same data.
 
 ### Limits
 

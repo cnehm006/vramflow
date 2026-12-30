@@ -1,14 +1,16 @@
 # VRAMFlow
 
-Can an inference engine fit a longer context on a single GPU by moving key/value cache blocks to host RAM, without making each new token unacceptably slow?
+VRAMFlow is an experiment in running longer contexts on a single GPU. Moving part of a transformer's key/value (KV) cache into system RAM frees up GPU memory. The catch is that the next token may need those same keys and values again.
 
-**Phase 1 · transfer measurements.** The current code measures host-to-GPU and GPU-to-host copies and estimates the space needed by a transformer cache. Model inference and adaptive scheduling are planned. No model speedup has been measured.
+So far, you can estimate how much space the cache needs and benchmark copies in both directions. Model inference and adaptive prefetching are still on the [roadmap](docs/checklist.md).
 
-[Release checklist](docs/checklist.md) · [Prior art](docs/prior-art.md) · [Engineering decisions](docs/decisions.md) · [Measurement protocol](docs/measurements.md)
+[Prior art](docs/prior-art.md) · [Design notes](docs/decisions.md) · [How the benchmark works](docs/measurements.md)
 
-## First result
+## How long does a 16 MiB copy take?
 
-On an RTX 4090 Laptop GPU under WSL2, a 16 MiB asynchronous host-to-device copy from pinned RAM returned control to the CPU in about **16–19 µs**. The data took **1.38–1.41 ms** to arrive, measured through stream synchronization. These ranges span two run medians.
+On an RTX 4090 Laptop GPU under WSL2, `cudaMemcpyAsync` returned in **16–19 µs** when copying 16 MiB of pinned RAM to the GPU. Including the wait in `cudaStreamSynchronize`, the CPU observed completion after **1.38–1.41 ms**. Both ranges come from the medians of two runs.
+
+That gap matters for the allocator. The CPU can start other work as soon as the call returns, but reusing the source buffer then could overwrite data the GPU is still reading.
 
 | 16 MiB host to GPU | Median GB/s, run A | Median GB/s, clean rebuild |
 | --- | ---: | ---: |
@@ -17,7 +19,9 @@ On an RTX 4090 Laptop GPU under WSL2, a 16 MiB asynchronous host-to-device copy 
 | Pinned, synchronous | 11.87 | 11.86 |
 | Pinned, asynchronous | 11.94 | 12.12 |
 
-Pinning helped these large copies. The main benefit of asynchronous submission here was that the CPU could return to other work earlier. Whether a model can use that time effectively remains open. [Results, raw samples and reproduction steps](results/transfer-01/)
+Pinning the host buffer made the biggest difference to throughput. With pinned memory, both APIs moved about 12 GB/s. The next question is how much of that copy time can overlap with attention. These runs measured copies in isolation.
+
+[See both runs, including raw samples and smaller transfers](results/transfer-01/)
 
 ## Estimate the cache size
 
@@ -28,13 +32,13 @@ python3 tools/kv_budget.py --vram-gib 12 --weights-gib 6 --workspace-gib 1 --hea
 python3 -m unittest discover -s tests -v
 ```
 
-The default example uses 32 layers, 8 KV heads and 128 elements per head at two bytes each. Keys and values together use 128 KiB per token. One sequence of 32,768 tokens would take 4 GiB before allocator overhead. Change the shape with `--help` as a guide.
+This example leaves 4 GiB for the cache. With 32 layers, 8 KV heads and 128 elements per head at two bytes each, the keys and values take 128 KiB per token. That works out to 32,768 tokens for one sequence before allocator overhead. Run `python3 tools/kv_budget.py --help` to change the model dimensions.
 
 ## Run the transfer benchmark
 
 Use Linux or WSL2 with a compatible NVIDIA driver, C++20 compiler, CMake 3.22+, Python 3.10+, curl, tar and xz. Check `nvidia-smi` first. On [WSL2](https://docs.nvidia.com/cuda/wsl-user-guide/index.html), the Windows driver supplies GPU access.
 
-From the repository root, the following downloads the runtime and compiler components listed in [NVIDIA's CUDA 12.9.1 manifest](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.9.1.json), checks their SHA-256 digests and unpacks them under `build/deps`. The helper targets Linux x86-64, requires no root access and leaves the driver alone. NVIDIA's [CUDA license](https://docs.nvidia.com/cuda/eula/index.html) applies to those components.
+Run these commands from the repository root. On Linux x86-64, `fetch-cuda.sh` downloads the runtime and compiler components from [NVIDIA's CUDA 12.9.1 manifest](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.9.1.json), checks their SHA-256 digests and unpacks them under `build/deps`. It needs no root access and leaves the driver alone. NVIDIA's [CUDA license](https://docs.nvidia.com/cuda/eula/index.html) applies to those components.
 
 ```bash
 bash scripts/fetch-cuda.sh
@@ -48,6 +52,8 @@ With an installed CUDA Toolkit, skip the download and set `-DVRAMFLOW_LOCAL_CUDA
 
 Choose a fresh output directory on each run. Look at `summary.csv` for latency, variation and effective throughput. Keep `raw.csv` and `metadata.json` together to check the results. Use `--power-note` to document the power source and profile without personal identifiers. For a single size, try `./build/vramflow-transfer --bytes 65537 --warmup 1 --trials 2`.
 
-## Why measure copies first?
+## What comes next?
 
-Dense attention needs old tokens again on every decoding step. If fetching the next layer takes longer than the current layer's compute, decoding can stall. We will compare a fixed one-layer prefetch against a lookahead based on observed copy and compute times. The comparison must keep the memory limit, model, precision and inputs fixed and check generated logits against a reference.
+Fetching one layer ahead works well if the copy finishes while the GPU is still computing the current layer. If it runs late, decoding stalls. Fetching further ahead might help, but every extra layer needs space on the GPU.
+
+The plan is to compare one-layer prefetching with a scheduler that adjusts how far ahead it fetches based on measured copy and compute times. Both runs will use the same memory limit, model, precision and inputs. Before comparing token latency, we'll check the logits against a reference.
