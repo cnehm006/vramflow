@@ -6,6 +6,19 @@ Can an inference engine fit a longer context on a single GPU by moving key/value
 
 [Release checklist](docs/checklist.md) · [Prior art](docs/prior-art.md) · [Engineering decisions](docs/decisions.md) · [Measurement protocol](docs/measurements.md)
 
+## First result
+
+On an RTX 4090 Laptop GPU under WSL2, a 16 MiB asynchronous host-to-device copy from pinned RAM returned control to the CPU in about **16–19 µs**. The data took **1.38–1.41 ms** to arrive, measured through stream synchronization. These ranges span two run medians.
+
+| 16 MiB host to GPU | Median GB/s, run A | Median GB/s, clean rebuild |
+| --- | ---: | ---: |
+| Pageable, synchronous | 8.17 | 8.22 |
+| Pageable, asynchronous | 8.13 | 8.08 |
+| Pinned, synchronous | 11.87 | 11.86 |
+| Pinned, asynchronous | 11.94 | 12.12 |
+
+Pinning helped these large copies. The main benefit of asynchronous submission here was that the CPU could return to other work earlier. Whether a model can use that time effectively remains open. [Results, raw samples and reproduction steps](results/transfer-01/)
+
 ## Estimate the cache size
 
 The calculator and CPU tests use Python 3.10+ and the standard library.

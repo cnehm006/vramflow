@@ -1,0 +1,103 @@
+{
+  "git_sha": "53b422c0f6bd9fffcd1d8f5961325fef195eca25",
+  "git_dirty": false,
+  "os": "Ubuntu 24.04.2 LTS",
+  "kernel_release": "5.15.167.4-microsoft-standard-WSL2",
+  "cpu": "Intel(R) Core(TM) i9-14900HX",
+  "python": "3.12.3",
+  "started_utc": "2026-12-30T00:22:36.958698+00:00",
+  "power_note": "AC, Windows Balanced. WSL2, clocks not locked. Rebuilt in a clean clone.",
+  "methods": {
+    "p95": "nearest rank, ceil(0.95 * trials)",
+    "completion_mad_us": "unscaled median absolute deviation from median completion time",
+    "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
+    "null": "unavailable"
+  },
+  "commands": [
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "4096",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    },
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "1048576",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    },
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "16777216",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    }
+  ],
+  "status": "complete",
+  "gpu_before": {
+    "driver_version": "591.86",
+    "power_W": "28.75",
+    "temperature_C": "36",
+    "graphics_MHz": "495",
+    "memory_MHz": "810"
+  },
+  "gpu_after": {
+    "driver_version": "591.86",
+    "power_W": "29.96",
+    "temperature_C": "36",
+    "graphics_MHz": "1080",
+    "memory_MHz": "9000"
+  },
+  "finished_utc": "2026-12-30T00:22:45.672119+00:00"
+}

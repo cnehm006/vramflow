@@ -7,9 +7,9 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Confirm Linux GPU visibility and identify the available compiler and profiling tools.
 - [x] Review prior art and write a falsifiable scheduling hypothesis.
 - [x] Calculate a KV memory budget including the space reserved for weights, temporary allocations and safety margin.
-- [ ] Run transfer experiments in both directions, varying memory type, API and payload size.
-- [ ] Check every round trip, include warm-ups and repeat runs. Preserve raw data with reproduction instructions.
-- [ ] Check that another checkout builds and the CPU tests run without a GPU.
+- [x] Run transfer experiments in both directions, varying memory type, API and payload size.
+- [x] Check every round trip, include warm-ups and repeat runs. Preserve [raw data and reproduction instructions](../results/transfer-01/).
+- [x] Check that another checkout builds and the [CPU tests run without a GPU](https://github.com/cnehm006/vramflow/actions/runs/52644984485).
 - [ ] Review timing limits, variation, and an example with the maintainer.
 
 **Exit condition** — Explain why a copy call can return before data is ready, and reproduce the completed-transfer measurements without corruption. A performance advantage is not required.
