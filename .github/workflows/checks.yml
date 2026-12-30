@@ -1,0 +1,22 @@
+name: Build and test
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the calculator and benchmark analysis
+        run: python3 -m unittest discover -s tests -v
+      - name: Build the host executable
+        run: |
+          bash scripts/fetch-cuda.sh
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVRAMFLOW_LOCAL_CUDA=ON
+          cmake --build build
+      - name: Check CLI behavior without a GPU
+        run: ctest --test-dir build --output-on-failure

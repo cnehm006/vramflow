@@ -1,0 +1,202 @@
+"""Run one serial CUDA transfer sweep and preserve verified measurements."""
+
+import argparse
+import csv
+import io
+import json
+import math
+import platform
+import re
+import subprocess
+from datetime import datetime, timezone
+from itertools import product
+from pathlib import Path
+from statistics import median
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW = "bytes,host_memory,api,direction,trial,call_us,completion_us,event_us,verified".split(",")
+SUMMARY = RAW[:4] + [
+    "trials", "call_median_us", "call_p95_us", "completion_median_us",
+    "completion_p95_us", "event_median_us", "event_p95_us", "completion_mad_us", "median_GB_s",
+]
+MODES = tuple(product(("pageable", "pinned"), ("sync", "async"), ("h2d", "d2h")))
+HARDWARE = (
+    "gpu", "device", "device_bytes", "free_bytes", "driver_api", "runtime",
+    "compute_capability", "async_engines", "compiler",
+)
+
+
+def summarize(size, mode, samples):
+    calls, completions, events = zip(*samples)
+    row = [size, *mode, len(samples)]
+    for values in (calls, completions, events):
+        row.extend([median(values), sorted(values)[math.ceil(0.95 * len(values)) - 1]])
+    center = median(completions)
+    row.append(median(abs(t - center) for t in completions))
+    row.append(median(size / t / 1000 for t in completions))
+    return row
+
+
+def analyze(text, size, trials):
+    reader = csv.reader(io.StringIO(text), strict=True)
+    if next(reader, None) != RAW:
+        raise ValueError("unexpected CSV header")
+    groups = {mode: {} for mode in MODES}
+    rows = []
+    for row in reader:
+        if len(row) != len(RAW) or row[0] != str(size) or row[-1] != "1":
+            raise ValueError("malformed, wrong-size or unverified sample")
+        mode = tuple(row[1:4])
+        trial = int(row[4])
+        if mode not in groups or not 1 <= trial <= trials or trial in groups[mode] or row[4] != str(trial):
+            raise ValueError("unexpected or duplicate trial")
+        times = tuple(map(float, row[5:8]))
+        call, completed, event = times
+        if not all(map(math.isfinite, times)) or not (0 <= call <= completed and completed > 0 and event >= 0):
+            raise ValueError("invalid timing")
+        groups[mode][trial] = times
+        rows.append(row)
+    if len(rows) != trials * len(MODES):
+        raise ValueError("missing trials")
+    return rows, [summarize(size, mode, data.values()) for mode, data in groups.items()]
+
+
+def probe(*cmd):
+    """Optional metadata probes never save diagnostics, which can include private paths."""
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def environment():
+    git = ("git", "-c", "core.filemode=false")
+    sha = probe(*git, "rev-parse", "--verify", "HEAD")
+    status = probe(*git, "status", "--porcelain")
+    try:
+        os_name = platform.freedesktop_os_release().get("PRETTY_NAME")
+    except (AttributeError, OSError):
+        os_name = platform.system()
+    try:
+        cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
+        cpu = next((line.split(":", 1)[1].strip() for line in cpu_info if line.startswith("model name")), None)
+    except OSError:
+        cpu = None
+    return {
+        "git_sha": sha, "git_dirty": None if status is None else bool(status),
+        "os": os_name, "kernel_release": platform.release(), "cpu": cpu,
+        "python": platform.python_version(),
+    }
+
+
+def gpu_snapshot():
+    fields = "driver_version,power.draw,temperature.gpu,clocks.current.graphics,clocks.current.memory"
+    data = probe("nvidia-smi", "--id=0", "--query-gpu=" + fields, "--format=csv,noheader,nounits")
+    if not data:
+        return None
+    values = [value.strip() for value in data.split(",")]
+    names = ("driver_version", "power_W", "temperature_C", "graphics_MHz", "memory_MHz")
+    if len(values) != len(names):
+        return None
+    return {
+        key: value if re.fullmatch(r"[\d.]+", value) else None
+        for key, value in zip(names, values)
+    }
+
+
+def hardware(stderr):
+    data = json.loads(stderr)
+    if not isinstance(data, dict) or not all(key in data for key in HARDWARE):
+        raise ValueError("missing hardware metadata")
+    # Record only the benchmark's documented fields, never arbitrary stderr or extra keys.
+    result = {key: data[key] for key in HARDWARE}
+    for key, value in result.items():
+        if key in ("gpu", "compiler", "compute_capability"):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("invalid hardware description")
+        elif type(value) is not int or value < 0:
+            raise ValueError("invalid hardware metadata")
+    return result
+
+
+def write_csv(path, header, rows):
+    with path.open("x", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def run(args):
+    args.out.mkdir(parents=True, exist_ok=False)
+    raw, summary = [], []
+    binary = (ROOT / args.binary).resolve()
+    public_binary = str(binary.relative_to(ROOT)) if binary.is_relative_to(ROOT) else binary.name
+    metadata = {
+        **environment(),
+        "started_utc": datetime.now(timezone.utc).isoformat(),
+        "power_note": args.power_note,
+        "methods": {
+            "p95": "nearest rank, ceil(0.95 * trials)",
+            "completion_mad_us": "unscaled median absolute deviation from median completion time",
+            "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
+            "null": "unavailable",
+        },
+        "commands": [],
+        "status": "failed",
+        "gpu_before": gpu_snapshot(),
+    }
+    try:
+        for size in args.sizes:
+            flags = ["--bytes", str(size), "--trials", str(args.trials), "--warmup", str(args.warmup)]
+            record = {"argv": [public_binary, *flags]}
+            metadata["commands"].append(record)
+            proc = subprocess.run([binary, *flags], cwd=ROOT, capture_output=True, text=True)
+            record["exit_code"] = proc.returncode
+            if proc.returncode:
+                detail = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "no diagnostic"
+                raise ValueError(f"benchmark failed at {size} bytes (exit {proc.returncode}): {detail}")
+            record["hardware"] = hardware(proc.stderr)
+            rows, stats = analyze(proc.stdout, size, args.trials)
+            raw.extend(rows)
+            summary.extend(stats)
+        write_csv(args.out / "raw.csv", RAW, raw)
+        write_csv(args.out / "summary.csv", SUMMARY, summary)
+        metadata["status"] = "complete"
+    finally:
+        metadata["gpu_after"] = gpu_snapshot()
+        metadata["finished_utc"] = datetime.now(timezone.utc).isoformat()
+        with (args.out / "metadata.json").open("x", encoding="utf-8") as stream:
+            json.dump(metadata, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--out", type=Path, required=True, help="new output directory")
+    parser.add_argument("--binary", type=Path, default=Path("build/vramflow-transfer"),
+                        help="benchmark executable relative to the repository root")
+    parser.add_argument("--sizes", type=int, nargs="+", default=[4096, 1048576, 16777216],
+                        help="distinct transfer sizes in bytes, 1..268435456")
+    parser.add_argument("--trials", type=int, default=20, help="measured samples per configuration, 1..10000")
+    parser.add_argument("--warmup", type=int, default=4, help="discarded iterations per configuration, 0..1000")
+    parser.add_argument("--power-note", default="unspecified", help="public-safe power conditions, no identifiers")
+    args = parser.parse_args(argv)
+    if not all(1 <= size <= 268435456 for size in args.sizes) or len(set(args.sizes)) != len(args.sizes):
+        parser.error("sizes must be distinct and in 1..268435456 bytes")
+    if not 1 <= args.trials <= 10000 or not 0 <= args.warmup <= 1000:
+        parser.error("expected 1..10000 trials and 0..1000 warmups")
+    try:
+        run(args)
+    except FileExistsError:
+        parser.error("output already exists, choose a new --out directory")
+    except (OSError, ValueError, csv.Error) as exc:
+        parser.error(str(exc))
+    print(f"Saved {len(args.sizes) * len(MODES) * args.trials} verified samples and summaries.")
+
+
+if __name__ == "__main__":
+    main()

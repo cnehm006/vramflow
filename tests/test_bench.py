@@ -1,0 +1,141 @@
+import csv
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tools import bench
+
+
+DEVICE = {
+    "gpu": "Test GPU", "device": 0, "device_bytes": 2048, "free_bytes": 1024,
+    "driver_api": 12090, "runtime": 12090, "compute_capability": "8.9",
+    "async_engines": 2, "compiler": "13.3.0",
+}
+
+
+def csv_text(size=1000, trials=1):
+    lines = ["bytes,host_memory,api,direction,trial,call_us,completion_us,event_us,verified"]
+    for memory in ("pageable", "pinned"):
+        for api in ("sync", "async"):
+            for direction in ("h2d", "d2h"):
+                for i in range(1, trials + 1):
+                    lines.append(f"{size},{memory},{api},{direction},{i},0,{i},0,1")
+    return "\n".join(lines) + "\n"
+
+
+class AnalyzeTests(unittest.TestCase):
+    def test_statistics_and_units(self):
+        rows, summary = bench.analyze(csv_text(trials=20), 1000, 20)
+        self.assertEqual(len(rows), 160)
+        self.assertEqual(len(summary), 8)
+        first = dict(zip(bench.SUMMARY, summary[0]))
+        self.assertEqual(first["completion_median_us"], 10.5)
+        self.assertEqual(first["completion_p95_us"], 19)
+        self.assertEqual(first["completion_mad_us"], 5)
+        self.assertEqual(first["call_median_us"], 0)
+        self.assertEqual(first["event_p95_us"], 0)
+        self.assertAlmostEqual(first["median_GB_s"], (1 / 10 + 1 / 11) / 2)
+
+    def test_strict_samples(self):
+        lines = csv_text().splitlines()
+        for broken in (
+            lines[1:], lines[:-1], [*lines[:-1], lines[1]], [*lines, lines[1]],
+        ):
+            with self.subTest(rows=len(broken)), self.assertRaises(ValueError):
+                bench.analyze("\n".join(broken), 1000, 1)
+        for index, value in (
+            (0, "1001"), (1, "other"), (2, "bad"), (3, "h2h"), (4, "0"),
+            (4, "2"), (5, "-1"), (5, "1.1"), (6, "0"), (6, "inf"), (6, "NaN"), (7, "-1"),
+            (7, "bad"), (8, "0"), (8, "1,extra"),
+        ):
+            fields = lines[1].split(",")
+            fields[index] = value
+            broken = "\n".join([lines[0], ",".join(fields), *lines[2:]])
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
+                bench.analyze(broken, 1000, 1)
+
+    def test_metadata_schema(self):
+        self.assertEqual(bench.hardware(json.dumps({**DEVICE, "hostname": "private"})), DEVICE)
+        for bad in ("{}", "not JSON", json.dumps(DEVICE) + "\nprivate diagnostic"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bench.hardware(bad)
+
+    def test_unavailable_telemetry(self):
+        with patch.object(bench, "probe", return_value="600.1, [N/A], 52, 1500, [Not Supported]"):
+            self.assertEqual(bench.gpu_snapshot(), {
+                "driver_version": "600.1", "power_W": None, "temperature_C": "52",
+                "graphics_MHz": "1500", "memory_MHz": None,
+            })
+        with patch.object(bench, "probe", return_value=None):
+            self.assertIsNone(bench.gpu_snapshot())
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "results"
+        self.args = ["--out", str(self.out), "--binary", str(Path(tmp.name) / "test-bin"),
+                     "--sizes", "1000", "2000", "--trials", "1", "--warmup", "0",
+                     "--power-note", "AC, balanced"]
+
+    @patch.object(bench, "environment", return_value={"git_dirty": False})
+    @patch.object(bench, "gpu_snapshot", return_value=None)
+    @patch.object(bench.subprocess, "run")
+    def test_complete_sweep_and_no_overwrite(self, execute, snapshot, environment):
+        execute.side_effect = [
+            subprocess.CompletedProcess([], 0, csv_text(size), json.dumps(DEVICE) + "\n")
+            for size in (1000, 2000)
+        ]
+        with redirect_stdout(io.StringIO()):
+            bench.main(self.args)
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual(execute.call_args.kwargs["cwd"], bench.ROOT)
+        self.assertEqual(execute.call_args.args[0][1:], ["--bytes", "2000", "--trials", "1", "--warmup", "0"])
+        metadata = json.loads((self.out / "metadata.json").read_text())
+        self.assertEqual(metadata["status"], "complete")
+        self.assertEqual(metadata["power_note"], "AC, balanced")
+        self.assertFalse(metadata["git_dirty"])
+        self.assertEqual(metadata["commands"][0]["hardware"], DEVICE)
+        self.assertEqual(metadata["commands"][0]["argv"][0], "test-bin")
+        for name in ("raw.csv", "summary.csv"):
+            with (self.out / name).open() as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 16)
+            self.assertEqual({row["bytes"] for row in rows}, {"1000", "2000"})
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            bench.main(self.args)
+        self.assertEqual(execute.call_count, 2)
+
+    @patch.object(bench, "probe", return_value=None)
+    @patch.object(bench.subprocess, "run")
+    def test_failure_does_not_publish_partial_data_or_stderr(self, execute, probe):
+        execute.side_effect = [
+            subprocess.CompletedProcess([], 0, csv_text(), json.dumps(DEVICE)),
+            subprocess.CompletedProcess([], 1, "", "private/diagnostic\nround trip failed at byte 7\n"),
+        ]
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            bench.main(self.args)
+        self.assertIn("round trip failed at byte 7", stderr.getvalue())
+        self.assertNotIn("private", stderr.getvalue())
+        self.assertFalse((self.out / "summary.csv").exists())
+        text = (self.out / "metadata.json").read_text()
+        self.assertNotIn("private", text)
+        self.assertNotIn("round trip failed", text)
+        self.assertEqual(json.loads(text)["status"], "failed")
+        self.assertEqual(json.loads(text)["commands"][-1]["exit_code"], 1)
+
+    def test_invalid_settings(self):
+        for flags in (
+            ["--sizes", "1", "1"], ["--sizes", "0"], ["--sizes", "268435457"],
+            ["--trials", "0"], ["--trials", "10001"], ["--warmup", "-1"], ["--warmup", "1001"],
+        ):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                bench.main(self.args + flags)
+        self.assertFalse(self.out.exists())

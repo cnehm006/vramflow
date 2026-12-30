@@ -1,0 +1,38 @@
+# Release checklist
+
+The first release targets a single NVIDIA GPU, one small transformer and lossless KV storage. Each milestone ends with a reproducible demonstration and a review of the measurements. Time estimates assume part-time work and are subject to revision.
+
+## 1. Establish the baseline · week 1
+
+- [x] Confirm Linux GPU visibility and identify the available compiler and profiling tools.
+- [x] Review prior art and write a falsifiable scheduling hypothesis.
+- [x] Calculate a KV memory budget including the space reserved for weights, temporary allocations and safety margin.
+- [ ] Run transfer experiments in both directions, varying memory type, API and payload size.
+- [ ] Check every round trip, include warm-ups and repeat runs. Preserve raw data with reproduction instructions.
+- [ ] Check that another checkout builds and the CPU tests run without a GPU.
+- [ ] Review timing limits, variation, and an example with the maintainer.
+
+**Exit condition** — Explain why a copy call can return before data is ready, and reproduce the completed-transfer measurements without corruption. A performance advantage is not required.
+
+## 2. Manage fixed-size blocks · weeks 2–3
+
+- [ ] Define allocation lifetimes, generation checks and a state machine for resident and in-flight blocks.
+- [ ] Build bounded host and device pools. Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
+- [ ] Demonstrate safe asynchronous movement and compare traces against synchronous movement.
+
+## 3. Validate inference · weeks 4–5
+
+- [ ] Test chunked attention against a PyTorch reference with dtype-specific tolerances, causal masks and extreme inputs.
+- [ ] Pin one supported model and cache interface. Compare logits and deterministic generation with and without offload.
+
+## 4. Evaluate adaptive scheduling · weeks 6–7
+
+- [ ] Compare GPU-only where it fits, synchronous offload, fixed lookahead and adaptive scheduling at equal memory budgets.
+- [ ] Report maximum successful context, time to first token, median and p95 decode latency, transfer volume and stalled time. Include failures and held-out workloads.
+
+## 5. Make it reproducible · weeks 8–10
+
+- [ ] Reproduce a small run on a clean checkout and archive the exact configuration, trace, software versions and raw data.
+- [ ] Build a replay from real telemetry. Publish the architecture, evidence, limitations, demo and licensing decisions.
+
+Keep quantization, SSD spill, hybrid CPU attention, service APIs and multi-GPU experiments out of the first release unless the data changes the plan.
