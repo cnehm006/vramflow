@@ -50,12 +50,37 @@ class BudgetCliTests(unittest.TestCase):
 
     def test_no_room_for_cache(self):
         output = self.output("--vram-gib", "4", "--weights-gib", "5")
+        self.assertIn("Reservations alone exceed", output)
         self.assertIn("Maximum tokens per sequence: 0", output)
         self.assertIn("Fits estimated budget: no", output)
+
+    def test_reservations_do_not_round_away_at_the_boundary(self):
+        output = self.output("--vram-gib", "4", "--headroom-gib", "1e-30")
+        self.assertIn("4,294,967,295 bytes", output)
+        self.assertIn("Maximum tokens per sequence: 32,767", output)
+        self.assertIn("Fits estimated budget: no", output)
+        # Subtract all reservations together, even when a reservation is a fraction of a byte.
+        exact = self.output("--vram-gib", "4.0000000002", "--weights-gib", "1e-10",
+                            "--workspace-gib", "1e-10")
+        self.assertIn("Fits estimated budget: yes", exact)
+
+    def test_partial_blocks_can_exceed_the_raw_budget(self):
+        # One GiB holds 2,730 tokens per sequence with three sequences,
+        # but only ten whole 256-token blocks per sequence.
+        args = ("--vram-gib", "1", "--sequences", "3", "--block-tokens", "256")
+        output = self.output(*args, "--tokens", "2561")
+        self.assertIn("100,270,080 padding bytes", output)
+        self.assertIn("Maximum tokens per sequence: 2,560", output)
+        self.assertIn("Fits estimated budget: no", output)
+        self.assertIn("Fits estimated budget: yes", self.output(*args, "--tokens", "2560"))
 
     def test_invalid_arguments(self):
         for args in (
             ("--tokens", "0"),
+            ("--tokens", "1" + "0" * 400),
+            ("--block-tokens", "0"),
+            ("--vram-gib", "1e9999999"),
+            ("--vram-gib", "1e-9999999"),
             ("--kv-heads", "2.5"),
             ("--vram-gib", "0"),
             ("--vram-gib", "inf"),

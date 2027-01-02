@@ -60,6 +60,8 @@ python3 -m unittest discover -s tests -v
 
 This example leaves 4 GiB for the cache. With 32 layers, 8 KV heads and 128 elements per head at two bytes each, the keys and values take 128 KiB per token. That works out to 32,768 tokens for one sequence before allocator overhead. Run `python3 tools/kv_budget.py --help` to change the model dimensions.
 
+For a pool that reserves whole blocks, add `--block-tokens 256`. With 1 GiB and three equal sequences, the raw limit is 2,730 tokens each. Ten whole blocks per sequence fit, so the usable limit is 2,560. Include temporary copy buffers in `--workspace-gib`. The estimate covers a fully resident cache and excludes allocator metadata.
+
 ## Run the transfer benchmark
 
 Use Linux or WSL2 with a compatible NVIDIA driver, C++20 compiler, CMake 3.22+, Python 3.10+, curl, tar and xz. Check `nvidia-smi` first. On [WSL2](https://docs.nvidia.com/cuda/wsl-user-guide/index.html), the Windows driver supplies GPU access.
