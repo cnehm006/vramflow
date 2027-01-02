@@ -85,11 +85,22 @@ and UndefinedBehaviorSanitizer. Those sanitizers cover host code only.
 
 ## Measure the transfer path before designing eviction
 
-Dense decoding reads historical keys and values for every attention layer. An old block can be needed on the next token. A useful first prediction is the next layer in the forward pass. The existing [Transformers offloaded cache](https://huggingface.co/docs/transformers/en/kv_cache#cache-offloading) already prefetches the next layer.
+Dense decoding can need every historical block at the next token.
+[Transformers 4.57.6](https://github.com/huggingface/transformers/blob/753d61104116eefc8ffc977327b441ee0c8d599f/src/transformers/cache_utils.py#L771-L779)
+already prefetches the next eligible layer. Our [scheduling experiment](prior-art.md#a-test-that-could-disprove-the-idea)
+varies lookahead within one adapter to isolate its effect on p95 time between tokens.
 
-**Experiment.** At a fixed GPU memory budget, can a lookahead chosen from measured transfer time and layer compute time lower p95 token latency compared with fixed one-layer lookahead? Evaluate on held-out sequence lengths and contention levels. Record stalls, wasted transfers and peak memory. Reject the change if the benefit disappears across repeated runs or requires more memory. Establish numerical agreement first.
+For one [SmolLM2-135M sequence](../results/inference-01/), one layer's complete
+block holds K and V for 3 KV heads, 256 tokens and 64 elements per head.
+At FP32 that is `2 × 3 × 256 × 64 × 4 = 393,216` bytes (384 KiB).
+The [original transfer sweep](../results/transfer-01/) measured 4 KiB, 1 MiB
+and 16 MiB. A 16 MiB rate can understate the cost of many small copies.
 
-**First measurement.** Characterize one-way copies with a bounded buffer and observable completion. This estimates a transfer budget on an otherwise idle stream. A serial copy benchmark cannot establish compute overlap or a model speedup.
+Estimate serial layer transfer time by summing completion times for copies
+of the actual size, direction, memory type and API. Compare this estimate
+with the preceding layer's compute time. A longer lead may absorb temporary
+delays, but sustained demand above available bandwidth will still cause stalls.
+Only the model experiment can establish a change in token latency.
 
 ## Keep the development environment reproducible
 

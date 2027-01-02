@@ -2,10 +2,16 @@
 
 The first release targets a single NVIDIA GPU, one small transformer and lossless KV storage. Each milestone ends with a reproducible demonstration and a review of the measurements. Time estimates assume part-time work and are subject to revision.
 
+## 0. Define the scheduling question
+
+- [x] [Review prior work](prior-art.md) on active decoding and reuse across requests.
+- [x] Define the [controlled comparison and rejection rule](prior-art.md#a-test-that-could-disprove-the-idea) for one dense request under fixed memory limits.
+
+**Review.** What would show that adapting the lookahead helps beyond choosing a better fixed depth? Phase 4 will test the hypothesis.
+
 ## 1. Establish the baseline · week 1
 
 - [x] Confirm Linux GPU visibility and identify the available compiler and profiling tools.
-- [x] Review prior art and write a falsifiable scheduling hypothesis.
 - [x] Calculate a KV memory budget including the space reserved for weights, temporary allocations and safety margin.
 - [x] Run transfer experiments in both directions, varying memory type, API and payload size.
 - [x] Check every round trip, include warm-ups and repeat runs. Preserve [raw data and reproduction instructions](../results/transfer-01/).
@@ -32,7 +38,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 
 ## 4. Evaluate adaptive scheduling · weeks 6–7
 
-- [ ] Compare GPU-only where it fits, synchronous offload, fixed lookahead and adaptive scheduling at equal memory budgets.
+- [ ] Compare fixed and adaptive lookahead in the same adapter under equal memory limits. Include synchronous offload, GPU-only where it fits and stock Transformers offload where compatible as separate references.
 - [ ] Report maximum successful context, time to first token, median and p95 decode latency, transfer volume and stalled time. Include failures and held-out workloads.
 
 ## 5. Make it reproducible · weeks 8–10
