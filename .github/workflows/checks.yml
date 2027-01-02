@@ -11,14 +11,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Test the calculator, benchmarks and attention
+      - name: Run Python tests with a tiny CPU model
         env:
           OMP_NUM_THREADS: 2
         run: |
           python3 -m venv .venv
           source .venv/bin/activate
           python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy==2.2.6 pybind11==3.0.1
+          python -m pip install -r inference/requirements.txt
           python -m unittest discover -s tests -v
       - name: Build the host executable
         run: |

@@ -1,5 +1,29 @@
 # Engineering decisions
 
+## Check the model before tuning transfers
+
+Use SmolLM2-135M with Transformers 4.57.6, in evaluation mode, FP32, with
+TF32 disabled. Check the entire next-token score vector for every greedy step.
+Require finite scores, absolute error at most 0.002 for each logit, and
+identical token IDs. This is an engineering threshold for a 30-layer FP32
+model with different reduction orders. A small error near a tie can still
+change the output, so a matching score tolerance alone cannot pass.
+
+The adapter pairs Transformers' Cache and AttentionInterface. Llama still
+computes positions, rotary embeddings, projections and the feed-forward
+layers. Each cache layer hands the attention backend its resident suffix.
+The backend reads all earlier blocks in order through a shared staging tensor.
+Completed blocks are immutable. Each holds both K and V for all batch rows
+in one layer. The incomplete suffix is copied into separate storage so a view
+cannot keep the entire prefill alive.
+
+This path deliberately writes and rereads even a newly sealed block on the
+current PyTorch CUDA stream. Every copy waits. It establishes a simple
+correctness baseline and counts actual block transfers. It does extra work
+and says nothing about the benefit of overlap. Use one exclusive model call
+at a time with equal-length, unpadded inputs. The pool belongs to one request.
+There is no beam search, cache reuse between requests or arbitrary masking.
+
 ## One softmax across the entire prefix
 
 Attention weights must sum to one across **all** visible keys for each query.
