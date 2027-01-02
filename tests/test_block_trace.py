@@ -38,9 +38,28 @@ class BlockTraceTests(unittest.TestCase):
         self.check_traces("audit-01", "blocks-", "540aa8442b739f89c87a503dee0f652da53ddd65",
                           "3b4e57d5a67c11e3fc92d0340ba565c5d066f9d707cb55c88cfd5f543133a0e7")
 
-    def check_traces(self, archive, prefix, commit, digest=None):
+    def test_kv_block_traces(self):
+        self.check_traces("kv-block-01", "blocks-", "5718672fa15632842e0a19a7c8d8e91e12d82a71",
+                          "943346f5c8397ff8ae641d93b1555b0bc9290e02d8a8373e9ac0761bf489de10",
+                          sizes=(393216,))
+
+    def test_profiled_copy_intervals(self):
+        path = Path(__file__).resolve().parents[1] / "results/kv-block-01/overlap.csv"
+        with path.open(newline="") as f:
+            rows = list(csv.reader(f))[1:]
+        self.assertEqual(len(rows), 15)
+        for index, row in enumerate(rows, 1):
+            pair, d0, d1, h0, h1, overlap = map(int, row)
+            self.assertEqual(pair, index)
+            self.assertEqual(min(d0, h0), 0)
+            self.assertLess(d0, d1)
+            self.assertLess(h0, h1)
+            self.assertEqual(overlap, max(0, min(d1, h1) - max(d0, h0)))
+            self.assertEqual(overlap, 0)
+
+    def check_traces(self, archive, prefix, commit, digest=None, sizes=(65536, 1048576)):
         root = Path(__file__).resolve().parents[1] / "results" / archive
-        for size in (65536, 1048576):
+        for size in sizes:
             for run in ("a", "b"):
                 folder = root / f"{prefix}{run}-{size}"
                 with self.subTest(folder=folder.name):

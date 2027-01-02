@@ -17,6 +17,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Check every round trip, include warm-ups and repeat runs. Preserve [raw data and reproduction instructions](../results/transfer-01/).
 - [x] Check that another checkout builds and the [CPU tests run without a GPU](https://github.com/cnehm006/vramflow/actions/runs/52644984485).
 - [x] [Repeat both benchmarks](../results/audit-01/) on a clean checkout after strengthening byte checks.
+- [x] Measure [384 KiB copies](../results/kv-block-01/) at the model's actual block size and compare API return with completion.
 - [ ] Review timing limits, variation, and an example with the maintainer.
 
 **Exit condition** — Explain why a copy call can return before data is ready, and reproduce the completed-transfer measurements without corruption. A performance advantage is not required.
@@ -26,6 +27,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Define [allocation lifetimes, generation checks and transfer states](decisions.md#when-a-slot-can-be-reused).
 - [x] Build [bounded host and device pools](decisions.md#moving-blocks-between-the-two-pools). Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
 - [x] Demonstrate safe asynchronous movement and [compare traces against synchronous movement](../results/blocks-01/).
+- [x] [Inject device and cleanup failures](../tests/block_store_fault_test.cpp), run Compute Sanitizer and [check copy overlap](../results/kv-block-01/#did-the-copies-overlap) in a separate GPU trace.
 
 **Review.** With two resident blocks, why does the asynchronous path need a third device slot? When could the blocking path reuse the victim's slot? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
 

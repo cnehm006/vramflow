@@ -17,7 +17,12 @@ class ArchivedMeasurements(unittest.TestCase):
         self.check_sweeps("audit-01", "transfer", "540aa8442b739f89c87a503dee0f652da53ddd65",
                           "fe33fe572c71ad1a029a93c3e563ca83c9f5dbd015489e9e26fd1e865ff3454c")
 
-    def check_sweeps(self, archive, prefix, commit, digest=None):
+    def test_kv_block_transfers(self):
+        self.check_sweeps("kv-block-01", "transfer", "5718672fa15632842e0a19a7c8d8e91e12d82a71",
+                          "cbf52d9302cfd2ac9f6793ae564982f8d185e47db6cab2280cb7cf042e33d1fe",
+                          sizes=(393216,))
+
+    def check_sweeps(self, archive, prefix, commit, digest=None, sizes=(4096, 1048576, 16777216)):
         root = Path(__file__).resolve().parents[1] / "results" / archive
         for name in (f"{prefix}-a", f"{prefix}-b"):
             with self.subTest(run=name):
@@ -28,7 +33,6 @@ class ArchivedMeasurements(unittest.TestCase):
                 self.assertEqual(meta["git_sha"], commit)
                 if digest:
                     self.assertEqual(meta["binary_sha256"], digest)
-                sizes = (4096, 1048576, 16777216)
                 for size, command in zip(sizes, meta["commands"], strict=True):
                     self.assertEqual(command["exit_code"], 0)
                     self.assertEqual(command["argv"], [
@@ -42,9 +46,9 @@ class ArchivedMeasurements(unittest.TestCase):
                 with (folder / "raw.csv").open(newline="") as f:
                     header, *samples = csv.reader(f)
                 self.assertEqual(header, bench.RAW)
-                self.assertEqual(len(samples), 576)
                 expected = []
                 count = 24 * len(bench.MODES)
+                self.assertEqual(len(samples), count * len(sizes))
                 for index, size in enumerate(sizes):
                     buf = io.StringIO()
                     writer = csv.writer(buf)

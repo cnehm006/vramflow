@@ -1,0 +1,58 @@
+{
+  "git_sha": "5718672fa15632842e0a19a7c8d8e91e12d82a71",
+  "git_dirty": false,
+  "os": "Ubuntu 24.04.2 LTS",
+  "kernel_release": "5.15.167.4-microsoft-standard-WSL2",
+  "cpu": "Intel(R) Core(TM) i9-14900HX",
+  "python": "3.12.3",
+  "commands": [
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "393216",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    }
+  ],
+  "methods": {
+    "p95": "nearest rank, ceil(0.95 * trials)",
+    "completion_mad_us": "unscaled median absolute deviation from median completion time",
+    "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
+    "null": "unavailable"
+  },
+  "started_utc": "2027-01-02T06:12:53.975902+00:00",
+  "power_note": "AC, Windows Balanced. WSL2, clocks not locked.",
+  "status": "complete",
+  "gpu_before": {
+    "driver_version": "591.86",
+    "power_W": "2.38",
+    "temperature_C": "36",
+    "graphics_MHz": "210",
+    "memory_MHz": "405"
+  },
+  "binary_sha256": "cbf52d9302cfd2ac9f6793ae564982f8d185e47db6cab2280cb7cf042e33d1fe",
+  "gpu_after": {
+    "driver_version": "591.86",
+    "power_W": "24.36",
+    "temperature_C": "37",
+    "graphics_MHz": "1455",
+    "memory_MHz": "9000"
+  },
+  "finished_utc": "2027-01-02T06:12:56.515139+00:00"
+}

@@ -22,12 +22,12 @@ The adapter sends completed blocks to RAM and reads them back synchronously. It 
 
 Start with blocks 0 and 1 on the GPU and blocks 2 and 3 in RAM. Read block 0, then request block 2. Block 1 is now the least recently used (LRU), so it moves out while block 2 moves in. The asynchronous path can queue both copies before waiting. Both versions must keep the same data and evict the same blocks.
 
-With 1 MiB blocks on an RTX 4090 Laptop GPU, queuing both copies reduced median time per miss by **19.5% and 21.3%** in [two verification runs](results/audit-01/). They used stronger checks for misplaced data than the [original runs](results/blocks-01/). This measures block replacement alone.
+At 384 KiB, the size of a full SmolLM2-135M layer block in our check, queuing both copies reduced median time per miss by **30.2% and 22.9%** in [two synthetic runs](results/kv-block-01/). A separate GPU trace showed no overlap in 15 copy pairs. These measurements cover block replacement alone. [Earlier 1 MiB runs](results/audit-01/) used the same verification protocol.
 
 After [building the CUDA targets](#run-the-transfer-benchmark), run the eight-request trace from the repository root.
 
 ```bash
-python3 tools/block_trace.py --out runs/blocks --bytes 1048576 --trials 24 --warmup 4
+python3 tools/block_trace.py --out runs/blocks --bytes 393216 --trials 24 --warmup 4
 ```
 
 Look in `runs/blocks/raw.csv` for each hit, victim and transfer time. The [replay protocol](docs/measurements.md#block-replacement-trace) explains the staging space and the all-resident control. To test the [ownership rules](docs/decisions.md#when-a-slot-can-be-reused) without CUDA, configure CMake with `-DVRAMFLOW_CUDA=OFF`.
