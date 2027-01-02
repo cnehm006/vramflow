@@ -36,6 +36,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 
 - [x] Test [chunked attention](../tests/test_attention.py) against a PyTorch reference with dtype-specific tolerances, causal masks and extreme inputs.
 - [x] Pin [SmolLM2-135M and the Transformers cache interface](inference.md). Compare [logits and deterministic generation](../results/inference-01/) with and without offload.
+- [x] [Compare block, layer and GPU cache layouts](../results/speed-01/) with the same FP32 model, split prefill and token checks.
 
 **Review.** Why is it wrong to average the attention outputs of two unequal blocks? In the longest run, why did the adapter read 4,050 MiB from RAM when the finished blocks occupied only 348.75 MiB?
 

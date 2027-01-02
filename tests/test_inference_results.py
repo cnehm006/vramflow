@@ -1,6 +1,7 @@
 """Recheck the published inference comparison without PyTorch or a GPU."""
 
-from itertools import product
+import csv
+from itertools import permutations, product
 import json
 from pathlib import Path
 import unittest
@@ -65,6 +66,62 @@ class InferenceResults(unittest.TestCase):
                 self.assertGreaterEqual(mean, 0)
                 self.assertLessEqual(mean, peak)
                 self.assertLessEqual(peak, atol)
+
+
+class TimedInferenceResults(unittest.TestCase):
+    def test_profiled_stream_waits(self):
+        root = ARCHIVE.parents[1] / "speed-01"
+        longest = json.loads(ARCHIVE.read_text())["cases"][-1]
+        self.assertEqual(longest["prompt_tokens"], 8184)
+        copies = longest["blocks_written"] + longest["blocks_read"]
+        # One input check and eight arrivals, plus two or one stream drains.
+        for mode, expected in (("blocks", 9 + copies + 2), ("layer", 9 + 1)):
+            with (root / f"{mode}-sync.csv").open(newline="") as f:
+                records = list(csv.DictReader(f))
+            self.assertEqual(len(records), 2)
+            self.assertTrue(all(row["status"] == "0" for row in records))
+            self.assertEqual({r["api"]: int(r["calls"]) for r in records}, {
+                "cudaDeviceSynchronize_v3020": 1, "cudaStreamSynchronize_v3020": expected,
+            })
+
+    def test_speed_01(self):
+        original = json.loads(ARCHIVE.read_text(encoding="utf-8"))
+        path = ARCHIVE.parents[1] / "speed-01" / "metadata.json"
+        run = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(run["status"], "complete")
+        self.assertIs(run["git_dirty"], False)
+        self.assertEqual(run["git_sha"], "01e67765168e35ddd2b89953db330ece544136fb")
+        for key in ("model", "revision", "dtype", "steps", "atol", "block_tokens", "prefill_tokens"):
+            self.assertEqual(run[key], original[key])
+        self.assertEqual((run["warmup_requests"], run["trials"]), (1, 6))
+        modes = ("blocks", "layer", "gpu")
+        for case, baseline in zip(run["cases"], original["cases"], strict=True):
+            for key in ("batch", "prompt_tokens"):
+                self.assertEqual(case[key], baseline[key])
+            expected = [[p["reference_id"] for p in baseline["predictions"] if p["step"] == step]
+                        for step in range(run["steps"])]
+            self.assertEqual(case["reference_ids"], expected)
+            for mode in modes:
+                check = case["validation"][mode]
+                self.assertEqual(check["ids"], expected)
+                self.assertTrue(0 <= check["max_abs_error"] <= run["atol"])
+                if mode == "gpu":
+                    self.assertIsNone(check["traffic"])
+                else:
+                    traffic = {k: baseline[k] for k in ("blocks_written", "blocks_read", "block_bytes")}
+                    # Each full block is sealed once. The layer path skips that first read.
+                    if mode == "layer":
+                        traffic["blocks_read"] -= traffic["blocks_written"]
+                    self.assertEqual(check["traffic"], traffic)
+            for trial, order in zip(case["trials"], permutations(modes), strict=True):
+                for row, name in zip(trial, order, strict=True):
+                    self.assertEqual(row["mode"], name)
+                    self.assertEqual(row["ids"], expected)
+                    self.assertEqual(len(row["decode_ns"]), run["steps"] - 1)
+                    parts = [row["first_token_ns"], *row["decode_ns"]]
+                    self.assertTrue(all(type(t) is int and t > 0 for t in parts))
+                    self.assertGreaterEqual(row["request_ns"], sum(parts))
+                    self.assertGreater(row["peak_allocated_bytes"], 0)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. A Pyt
 
 ## Does offloading change what the model generates?
 
-On an RTX 4090 Laptop GPU, [all 40 greedy token choices matched](results/inference-01/). The largest absolute difference across 1,966,080 next-token scores was 0.000228. Both paths fit on this GPU. Speed and peak memory are still open questions.
+On an RTX 4090 Laptop GPU, [all 40 greedy token choices matched](results/inference-01/). The largest absolute difference across 1,966,080 next-token scores in that check was 0.000228.
 
 [Set up the inference check](docs/inference.md) to run SmolLM2-135M on a single NVIDIA GPU. Compare every next-token score with an all-GPU Transformers reference. The quick check starts two sequences just before a block fills. The full check goes up to 8,184 input tokens plus eight generated tokens.
 
@@ -16,7 +16,25 @@ On an RTX 4090 Laptop GPU, [all 40 greedy token choices matched](results/inferen
 PYTHONPATH=build/phase3 python -m inference.validate --out runs/quick
 ```
 
-The adapter sends completed blocks to RAM and reads them back synchronously. It checks numerical agreement before any attempt to overlap copies with computation.
+## How fast is the model?
+
+For 8,184 input tokens and eight greedy decisions, staging one layer at a
+time cut median request time from **8.14 s to 1.12 s**. The GPU-only
+cache was fastest when it fit. [All four workloads and raw timings](results/speed-01/)
+include the same split prefill and verify every generated token.
+
+| SmolLM2-135M, FP32 | Time between tokens, median | Peak PyTorch CUDA allocations |
+| --- | ---: | ---: |
+| One block at a time | 633.52 ms | 568 MiB |
+| One layer at a time | 53.92 ms | 654 MiB |
+| GPU-only cache | 48.94 ms | 981 MiB |
+
+The [layer adapter](inference/layer.py) uses more workspace than the
+block adapter. Both offload completed blocks into pinned RAM. In separate
+[GPU profiles](results/speed-01/#where-the-waits-went), the same request
+went from 11,741 stream synchronization calls to 10.
+Run the [three-way benchmark](docs/inference.md#time-the-same-request-with-three-cache-layouts)
+to compare the tradeoff on your hardware.
 
 ## What happens when the cache fills up?
 
