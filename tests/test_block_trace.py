@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import subprocess
@@ -30,6 +31,30 @@ def trace(trials=1):
 
 
 class BlockTraceTests(unittest.TestCase):
+    def test_archived_traces(self):
+        root = Path(__file__).resolve().parents[1] / "results" / "blocks-01"
+        for size in (65536, 1048576):
+            for run in ("a", "b"):
+                folder = root / f"{run}-{size}"
+                with self.subTest(folder=folder.name):
+                    metadata = json.loads((folder / "metadata.json").read_text())
+                    self.assertIs(metadata["git_dirty"], False)
+                    self.assertEqual(metadata["git_sha"], "7cd2e6fb6be85aa84168800aa82da9b721a14b5a")
+                    self.assertEqual(metadata["argv"][1:],
+                                     ["--bytes", str(size), "--trials", "24", "--warmup", "4"])
+                    _, computed = block_trace.analyze((folder / "raw.csv").read_text(), size, 24)
+                    with (folder / "summary.csv").open(newline="") as f:
+                        header, *saved = csv.reader(f)
+                    self.assertEqual(header, block_trace.SUMMARY)
+                    self.assertEqual(len(saved), len(computed))
+                    for actual, expected in zip(saved, computed, strict=True):
+                        self.assertEqual(actual[:5], [str(x) for x in expected[:5]])
+                        for cell, value in zip(actual[5:], expected[5:], strict=True):
+                            if value is None:
+                                self.assertEqual(cell, "")
+                            else:
+                                self.assertAlmostEqual(float(cell), value, places=8)
+
     def test_miss_stats_exclude_hits_and_totals_include_them(self):
         rows, summary = block_trace.analyze(trace(4), 64, 4)
         self.assertEqual(len(rows), 96)

@@ -10,6 +10,8 @@ The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. You c
 
 Start with blocks 0 and 1 on the GPU and blocks 2 and 3 in RAM. Read block 0, then request block 2. Block 1 is now the least recently used (LRU), so it moves out while block 2 moves in. The asynchronous path can queue both copies before waiting. Both versions must keep the same data and evict the same blocks.
 
+With 1 MiB blocks on an RTX 4090 Laptop GPU, queuing both copies reduced median time per miss by **18–22%** across two runs. This measures block replacement alone. [Inspect the results and raw traces](results/blocks-01/).
+
 After [building the CUDA targets](#run-the-transfer-benchmark), run the eight-request trace from the repository root.
 
 ```bash
