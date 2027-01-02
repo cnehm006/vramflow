@@ -19,6 +19,18 @@ cmake --build build/cpu
 ctest --test-dir build/cpu --output-on-failure
 ```
 
+## Moving blocks between the two pools
+
+[`BlockStore`](../core/include/vramflow/block_store.hpp) allocates one contiguous region of pinned host memory and one region of device memory up front. A **pin on a block** protects it from eviction. This is separate from page locking the host allocation for CUDA.
+
+Every move holds one slot in each pool. The smaller pool sets the maximum number of simultaneous moves, so each of its slots has a reusable event. The store checks the ticket before querying or waiting on that event. Uploads and downloads have separate nonblocking streams.
+
+- `move_sync` finishes a transfer before returning. `submit` returns a ticket and leaves both slots occupied.
+- A successful `poll` or `wait` commits the destination. A pending poll leaves the ticket usable. `cancel` waits for completion and keeps the original data.
+- A full pool rejects the request without changing the block. CUDA execution errors stop further use of the store. `close` drains both streams before releasing the pools.
+
+Calls share a mutex, including waits. A thread can queue multiple transfers before waiting, but a blocked caller holds up other callers. LRU selection scans the table and returns a snapshot. Keep victim selection and submission under one scheduler's control. A later improvement could separate the wait from the lock if profiling shows contention.
+
 ## Measure the transfer path before designing eviction
 
 Dense decoding reads historical keys and values for every attention layer. An old block can be needed on the next token. A useful first prediction is the next layer in the forward pass. The existing [Transformers offloaded cache](https://huggingface.co/docs/transformers/en/kv_cache#cache-offloading) already prefetches the next layer.

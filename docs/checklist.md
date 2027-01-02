@@ -17,7 +17,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 ## 2. Manage fixed-size blocks · weeks 2–3
 
 - [x] Define [allocation lifetimes, generation checks and transfer states](decisions.md#when-a-slot-can-be-reused).
-- [ ] Build bounded host and device pools. Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
+- [x] Build [bounded host and device pools](decisions.md#moving-blocks-between-the-two-pools). Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
 - [ ] Demonstrate safe asynchronous movement and compare traces against synchronous movement.
 
 ## 3. Validate inference · weeks 4–5
