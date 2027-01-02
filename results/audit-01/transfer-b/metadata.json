@@ -1,0 +1,104 @@
+{
+  "git_sha": "540aa8442b739f89c87a503dee0f652da53ddd65",
+  "git_dirty": false,
+  "os": "Ubuntu 24.04.2 LTS",
+  "kernel_release": "5.15.167.4-microsoft-standard-WSL2",
+  "cpu": "Intel(R) Core(TM) i9-14900HX",
+  "python": "3.12.3",
+  "commands": [
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "4096",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    },
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "1048576",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    },
+    {
+      "argv": [
+        "build/vramflow-transfer",
+        "--bytes",
+        "16777216",
+        "--trials",
+        "24",
+        "--warmup",
+        "4"
+      ],
+      "exit_code": 0,
+      "hardware": {
+        "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+        "device": 0,
+        "device_bytes": 17170956288,
+        "free_bytes": 15774777344,
+        "driver_api": 13010,
+        "runtime": 12090,
+        "compute_capability": "8.9",
+        "async_engines": 1,
+        "compiler": "13.3.0"
+      }
+    }
+  ],
+  "methods": {
+    "p95": "nearest rank, ceil(0.95 * trials)",
+    "completion_mad_us": "unscaled median absolute deviation from median completion time",
+    "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
+    "null": "unavailable"
+  },
+  "started_utc": "2027-01-02T05:54:43.468780+00:00",
+  "power_note": "AC, Windows Balanced. WSL2, clocks not locked.",
+  "status": "complete",
+  "gpu_before": {
+    "driver_version": "591.86",
+    "power_W": "29.96",
+    "temperature_C": "36",
+    "graphics_MHz": "1455",
+    "memory_MHz": "9000"
+  },
+  "binary_sha256": "fe33fe572c71ad1a029a93c3e563ca83c9f5dbd015489e9e26fd1e865ff3454c",
+  "gpu_after": {
+    "driver_version": "591.86",
+    "power_W": "33.19",
+    "temperature_C": "36",
+    "graphics_MHz": "1545",
+    "memory_MHz": "9000"
+  },
+  "finished_utc": "2027-01-02T05:54:53.119040+00:00"
+}

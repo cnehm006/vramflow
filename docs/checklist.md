@@ -10,6 +10,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Run transfer experiments in both directions, varying memory type, API and payload size.
 - [x] Check every round trip, include warm-ups and repeat runs. Preserve [raw data and reproduction instructions](../results/transfer-01/).
 - [x] Check that another checkout builds and the [CPU tests run without a GPU](https://github.com/cnehm006/vramflow/actions/runs/52644984485).
+- [x] [Repeat both benchmarks](../results/audit-01/) on a clean checkout after strengthening byte checks.
 - [ ] Review timing limits, variation, and an example with the maintainer.
 
 **Exit condition** — Explain why a copy call can return before data is ready, and reproduce the completed-transfer measurements without corruption. A performance advantage is not required.

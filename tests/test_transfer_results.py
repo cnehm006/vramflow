@@ -11,14 +11,23 @@ from tools import bench
 
 class ArchivedMeasurements(unittest.TestCase):
     def test_transfer_01(self):
-        root = Path(__file__).resolve().parents[1] / "results" / "transfer-01"
-        for name in ("sweep-a", "sweep-b"):
+        self.check_sweeps("transfer-01", "sweep", "53b422c0f6bd9fffcd1d8f5961325fef195eca25")
+
+    def test_audit_transfers(self):
+        self.check_sweeps("audit-01", "transfer", "540aa8442b739f89c87a503dee0f652da53ddd65",
+                          "fe33fe572c71ad1a029a93c3e563ca83c9f5dbd015489e9e26fd1e865ff3454c")
+
+    def check_sweeps(self, archive, prefix, commit, digest=None):
+        root = Path(__file__).resolve().parents[1] / "results" / archive
+        for name in (f"{prefix}-a", f"{prefix}-b"):
             with self.subTest(run=name):
                 folder = root / name
                 meta = json.loads((folder / "metadata.json").read_text())
                 self.assertEqual(meta["status"], "complete")
                 self.assertIs(meta["git_dirty"], False)
-                self.assertEqual(meta["git_sha"], "53b422c0f6bd9fffcd1d8f5961325fef195eca25")
+                self.assertEqual(meta["git_sha"], commit)
+                if digest:
+                    self.assertEqual(meta["binary_sha256"], digest)
                 sizes = (4096, 1048576, 16777216)
                 for size, command in zip(sizes, meta["commands"], strict=True):
                     self.assertEqual(command["exit_code"], 0)

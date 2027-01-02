@@ -32,14 +32,25 @@ def trace(trials=1):
 
 class BlockTraceTests(unittest.TestCase):
     def test_archived_traces(self):
-        root = Path(__file__).resolve().parents[1] / "results" / "blocks-01"
+        self.check_traces("blocks-01", "", "7cd2e6fb6be85aa84168800aa82da9b721a14b5a")
+
+    def test_audit_traces(self):
+        self.check_traces("audit-01", "blocks-", "540aa8442b739f89c87a503dee0f652da53ddd65",
+                          "3b4e57d5a67c11e3fc92d0340ba565c5d066f9d707cb55c88cfd5f543133a0e7")
+
+    def check_traces(self, archive, prefix, commit, digest=None):
+        root = Path(__file__).resolve().parents[1] / "results" / archive
         for size in (65536, 1048576):
             for run in ("a", "b"):
-                folder = root / f"{run}-{size}"
+                folder = root / f"{prefix}{run}-{size}"
                 with self.subTest(folder=folder.name):
                     metadata = json.loads((folder / "metadata.json").read_text())
                     self.assertIs(metadata["git_dirty"], False)
-                    self.assertEqual(metadata["git_sha"], "7cd2e6fb6be85aa84168800aa82da9b721a14b5a")
+                    self.assertEqual(metadata["git_sha"], commit)
+                    if digest:
+                        self.assertEqual(metadata["status"], "complete")
+                        self.assertEqual(metadata["exit_code"], 0)
+                        self.assertEqual(metadata["binary_sha256"], digest)
                     self.assertEqual(metadata["argv"], [
                         "build/vramflow-block-trace", "--bytes", str(size),
                         "--trials", "24", "--warmup", "4",

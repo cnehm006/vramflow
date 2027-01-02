@@ -1,0 +1,4 @@
+mode,block_bytes,trials,misses_per_trace,bytes_moved_per_trace,miss_complete_median_us,miss_complete_p95_us,miss_submit_median_us,trace_median_us
+gpu_only,1048576,24,0,0,,,,1.078
+sync_lru,1048576,24,5,10485760,282.321,430.604,,1419.38
+async_lru,1048576,24,5,10485760,227.2335,309.848,14.5305,1154.304

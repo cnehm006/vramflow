@@ -22,7 +22,7 @@ The adapter sends completed blocks to RAM and reads them back synchronously. It 
 
 Start with blocks 0 and 1 on the GPU and blocks 2 and 3 in RAM. Read block 0, then request block 2. Block 1 is now the least recently used (LRU), so it moves out while block 2 moves in. The asynchronous path can queue both copies before waiting. Both versions must keep the same data and evict the same blocks.
 
-With 1 MiB blocks on an RTX 4090 Laptop GPU, queuing both copies reduced median time per miss by **18–22%** across two runs. This measures block replacement alone. [Inspect the results and raw traces](results/blocks-01/).
+With 1 MiB blocks on an RTX 4090 Laptop GPU, queuing both copies reduced median time per miss by **19.5% and 21.3%** in [two verification runs](results/audit-01/). They used stronger checks for misplaced data than the [original runs](results/blocks-01/). This measures block replacement alone.
 
 After [building the CUDA targets](#run-the-transfer-benchmark), run the eight-request trace from the repository root.
 
@@ -34,7 +34,7 @@ Look in `runs/blocks/raw.csv` for each hit, victim and transfer time. The [repla
 
 ## How long does a 16 MiB copy take?
 
-On an RTX 4090 Laptop GPU under WSL2, `cudaMemcpyAsync` returned in **16–19 µs** when copying 16 MiB of pinned RAM to the GPU. Including the wait in `cudaStreamSynchronize`, the CPU observed completion after **1.38–1.41 ms**. Both ranges come from the medians of two runs.
+On an RTX 4090 Laptop GPU under WSL2, `cudaMemcpyAsync` returned in **16–19 µs** when copying 16 MiB of pinned RAM to the GPU in the original two runs. Including the wait in `cudaStreamSynchronize`, the CPU observed completion after **1.38–1.41 ms**. [Two later runs](results/audit-01/) put the same medians at **21–22 µs** and **1.44 ms**.
 
 That gap matters for the allocator. The CPU can start other work as soon as the call returns, but reusing the source buffer then could overwrite data the GPU is still reading.
 
