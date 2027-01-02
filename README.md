@@ -76,9 +76,18 @@ ctest --test-dir build --output-on-failure
 python3 tools/bench.py --out runs/first --sizes 4096 1048576 16777216 --warmup 4 --trials 20
 ```
 
-With an installed CUDA Toolkit, skip the download and set `-DVRAMFLOW_LOCAL_CUDA=OFF`. For a CPU-only build leave `VRAMFLOW_GPU_TESTS` off and skip the final benchmark command. The public CI job builds the executable and runs the CPU checks. GPU measurements run locally.
+With an installed CUDA Toolkit, skip the download and set `-DVRAMFLOW_LOCAL_CUDA=OFF`. Without a GPU, leave `VRAMFLOW_GPU_TESTS` off and skip the benchmark. Without CUDA, skip the download and configure with `-DVRAMFLOW_CUDA=OFF` for the allocator and payload tests.
 
 Choose a fresh output directory on each run. Look at `summary.csv` for latency, variation and effective throughput. Keep `raw.csv` and `metadata.json` together to check the results. Use `--power-note` to document the power source and profile without personal identifiers. For a single size, try `./build/vramflow-transfer --bytes 65537 --warmup 1 --trials 2`.
+
+## Check GPU memory use
+
+On Linux x86-64 or WSL2, add `--with-sanitizer` to the download command above.
+After building, run `bash scripts/check-cuda.sh`. It runs the store and both
+benchmarks under [NVIDIA Compute Sanitizer](https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html)
+and checks each benchmark's output. Each run writes logs under `runs/`.
+Keep these timings separate from performance measurements. If the driver
+blocks instrumentation, the check fails even if the application exited cleanly.
 
 ## What comes next?
 
