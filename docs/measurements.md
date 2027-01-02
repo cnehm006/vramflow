@@ -28,3 +28,19 @@ The synchronous call uses the default stream. The asynchronous call uses a nonbl
 ## Scope
 
 This benchmark serializes transfers. It does not measure overlap with attention, sustained pipelining, cache eviction, or generation latency. The cost of a synchronization call can dominate a small transfer. WSL2 can limit pinned memory availability. The report is evidence for this software and hardware configuration only.
+
+## Block replacement trace
+
+`vramflow-block-trace` requests blocks `0 2 2 3 1 1 0 2`. Each trial starts with fresh contents. The two LRU modes start with blocks 0 and 1 on the GPU and 2 and 3 in pinned RAM. They should evict `1 0 2 3 1` in that order. The executable checks the chosen victim and remaining capacity at each step, then compares all four blocks with the original bytes. The Python wrapper independently reconstructs the LRU order from the requests.
+
+| Mode | GPU slots | Pinned host slots | On a miss |
+| --- | ---: | ---: | --- |
+| `gpu_only` | 4 | 0 | All blocks fit. Hits only update the directory. |
+| `sync_lru` | 3 | 3 | Copy the victim out, wait, then copy the requested block in. |
+| `async_lru` | 3 | 3 | Submit the two copies on separate streams, then wait for both completion events. |
+
+Each LRU pool reserves one of its three slots for staging. That lets both source blocks remain valid until their copies finish. With 1 MiB blocks the two paths each use 3 MiB of device memory and 3 MiB of pinned RAM for payloads. The resident control needs 4 MiB on the device. These counts exclude the benchmark's reference data, CUDA context and bookkeeping.
+
+The host timer starts before lookup and stops when the block is resident. A hit only touches metadata. Each miss transfers two full blocks. On asynchronous misses, `submit_us` measures the time through the second submission. `complete_us` includes the waits. The next request starts after both transfers finish.
+
+Mode order rotates each round. Setup, validation and teardown are outside the measured steps. `trace_median_us` is the median of the eight-step sums across trials. Miss statistics pool the five misses per LRU trial. There is no attention kernel in this trace, so these timings say nothing about tokens per second or physical overlap with compute.

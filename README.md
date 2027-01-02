@@ -2,9 +2,21 @@
 
 VRAMFlow is an experiment in running longer contexts on a single GPU. Moving part of a transformer's key/value (KV) cache into system RAM frees up GPU memory. The catch is that the next token may need those same keys and values again.
 
-So far, you can estimate how much space the cache needs and benchmark copies in both directions. Model inference and adaptive prefetching are still on the [roadmap](docs/checklist.md).
+The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. You can replay a short request sequence, check which blocks get evicted and compare blocking copies with asynchronous ones. The blocks hold test data for now. Model inference and adaptive prefetching are still on the [roadmap](docs/checklist.md).
 
 [Prior art](docs/prior-art.md) · [Design notes](docs/decisions.md) · [How the benchmark works](docs/measurements.md)
+
+## What happens when the cache fills up?
+
+Start with blocks 0 and 1 on the GPU and blocks 2 and 3 in RAM. Read block 0, then request block 2. Block 1 is now the least recently used (LRU), so it moves out while block 2 moves in. The asynchronous path can queue both copies before waiting. Both versions must keep the same data and evict the same blocks.
+
+After [building the CUDA targets](#run-the-transfer-benchmark), run the eight-request trace from the repository root.
+
+```bash
+python3 tools/block_trace.py --out runs/blocks --bytes 1048576 --trials 24 --warmup 4
+```
+
+Look in `runs/blocks/raw.csv` for each hit, victim and transfer time. The [replay protocol](docs/measurements.md#block-replacement-trace) explains the staging space and the all-resident control. To test the [ownership rules](docs/decisions.md#when-a-slot-can-be-reused) without CUDA, configure CMake with `-DVRAMFLOW_CUDA=OFF`.
 
 ## How long does a 16 MiB copy take?
 

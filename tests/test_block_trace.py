@@ -1,0 +1,84 @@
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tools import block_trace
+
+
+def trace(trials=1):
+    lines = ["mode,trial,step,block,hit,victim,submit_us,complete_us,bytes_moved"]
+    requests = (0, 2, 2, 3, 1, 1, 0, 2)
+    victims = ("", "1", "", "0", "2", "", "3", "1")
+    modes = ["async_lru", "gpu_only", "sync_lru"]
+    for trial in range(1, trials + 1):
+        for mode in modes:
+            miss = 5 * (trial - 1)
+            for step, block in enumerate(requests, 1):
+                victim = "" if mode == "gpu_only" else victims[step - 1]
+                if victim:
+                    miss += 1
+                submit = miss / 2 if victim and mode == "async_lru" else ""
+                lines.append(f"{mode},{trial},{step},{block},{int(not victim)},{victim},"
+                             f"{submit},{miss if victim else 1},{128 if victim else 0}")
+        modes.append(modes.pop(0))
+    return "\n".join(lines) + "\n"
+
+
+class BlockTraceTests(unittest.TestCase):
+    def test_miss_stats_exclude_hits_and_totals_include_them(self):
+        rows, summary = block_trace.analyze(trace(4), 64, 4)
+        self.assertEqual(len(rows), 96)
+        self.assertEqual(summary, [
+            ["gpu_only", 64, 4, 0, 0, None, None, None, 8],
+            ["sync_lru", 64, 4, 5, 640, 10.5, 19, None, 55.5],
+            ["async_lru", 64, 4, 5, 640, 10.5, 19, 5.25, 55.5],
+        ])
+
+    def test_bad_request_or_time(self):
+        lines = trace().splitlines()
+        for broken in (lines[:-1], [*lines, lines[-1]], lines[:9] + lines[1:9] + lines[17:]):
+            with self.assertRaises(ValueError):
+                block_trace.analyze("\n".join(broken), 64, 1)
+        for index, value in (
+            (0, "gpu_only"), (1, "2"), (2, "3"), (3, "0"), (4, "1"), (5, "0"),
+            (6, ""), (6, "-1"), (6, "1.1"), (6, "NaN"), (7, "-1"), (7, "inf"), (8, "64"),
+        ):
+            row = lines[2].split(",")
+            row[index] = value
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
+                block_trace.analyze("\n".join(lines[:2] + [",".join(row)] + lines[3:]), 64, 1)
+
+    @patch.object(block_trace.bench, "environment", return_value={"git_dirty": False})
+    @patch.object(block_trace.bench, "gpu_snapshot", return_value=None)
+    @patch.object(block_trace.subprocess, "run")
+    def test_publish_only_verified_output(self, execute, snapshot, environment):
+        device = {
+            "gpu": "Test GPU", "device": 0, "device_bytes": 2048, "free_bytes": 1024,
+            "driver_api": 12090, "runtime": 12090, "compute_capability": "8.9",
+            "async_engines": 2, "compiler": "13.3.0",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "test"
+            argv = ["--out", str(out), "--bytes", "64", "--trials", "1", "--warmup", "0"]
+            for proc in [subprocess.CompletedProcess([], 1, "", "failed"),
+                         subprocess.CompletedProcess([], 0, "", json.dumps(device))]:
+                execute.return_value = proc
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    block_trace.main(argv)
+                self.assertFalse(out.exists())
+            execute.return_value = subprocess.CompletedProcess([], 0, trace(), json.dumps(device))
+            with redirect_stdout(io.StringIO()):
+                block_trace.main(argv)
+            meta = json.loads((out / "metadata.json").read_text())
+            self.assertEqual(meta["hardware"], device)
+            self.assertEqual(meta["argv"][1:], argv[2:])
+            self.assertEqual((out / "raw.csv").read_text(), trace())
+            self.assertEqual(len((out / "summary.csv").read_text().splitlines()), 4)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                block_trace.main(argv)
+            self.assertEqual(execute.call_count, 3)
