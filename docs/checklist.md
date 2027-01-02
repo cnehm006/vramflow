@@ -28,6 +28,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Build [bounded host and device pools](decisions.md#moving-blocks-between-the-two-pools). Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
 - [x] Demonstrate safe asynchronous movement and [compare traces against synchronous movement](../results/blocks-01/).
 - [x] [Inject device and cleanup failures](../tests/block_store_fault_test.cpp), run Compute Sanitizer and [check copy overlap](../results/kv-block-01/#did-the-copies-overlap) in a separate GPU trace.
+- [x] [Measure CPU eviction decisions](../results/eviction-01/) before and after indexing device slots, including the cost of updating recency.
 
 **Review.** With two resident blocks, why does the asynchronous path need a third device slot? When could the blocking path reuse the victim's slot? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
 

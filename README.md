@@ -32,6 +32,14 @@ python3 tools/block_trace.py --out runs/blocks --bytes 393216 --trials 24 --warm
 
 Look in `runs/blocks/raw.csv` for each hit, victim and transfer time. The [replay protocol](docs/measurements.md#block-replacement-trace) explains the staging space and the all-resident control. To test the [ownership rules](docs/decisions.md#when-a-slot-can-be-reused) without CUDA, configure CMake with `-DVRAMFLOW_CUDA=OFF`.
 
+## How much does choosing a victim cost?
+
+Updating recency and choosing the next victim used to scan both pools.
+At 4,096 slots per tier, a [CPU benchmark](results/eviction-01/) measured
+about 11 µs for the scan and 67 ns with the new index. That was **167× and
+166× faster** in two runs. At two slots there was little difference. This
+loop moves no data. The model's host-only pool never calls the victim selector.
+
 ## How long does a 16 MiB copy take?
 
 On an RTX 4090 Laptop GPU under WSL2, `cudaMemcpyAsync` returned in **16–19 µs** when copying 16 MiB of pinned RAM to the GPU in the original two runs. Including the wait in `cudaStreamSynchronize`, the CPU observed completion after **1.38–1.41 ms**. [Two later runs](results/audit-01/) put the same medians at **21–22 µs** and **1.44 ms**.
