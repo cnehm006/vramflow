@@ -6,6 +6,11 @@
 
 namespace vramflow {
 namespace {
+void validate_tier(Tier tier) {
+    if (tier != Tier::host && tier != Tier::device)
+        throw std::invalid_argument("unknown memory tier");
+}
+
 void fill_indices(std::vector<std::size_t>& slots, std::size_t n) {
     slots.reserve(n);
     while (n) slots.push_back(--n);
@@ -34,10 +39,12 @@ BlockTable::BlockTable(std::size_t host_slots, std::size_t device_slots) {
 }
 
 std::size_t BlockTable::free_slots(Tier tier) const {
+    validate_tier(tier);
     return (tier == Tier::host ? host_ : device_).size();
 }
 
 Slot BlockTable::take(Tier tier) {
+    validate_tier(tier);
     auto& slots = tier == Tier::host ? host_ : device_;
     if (slots.empty())
         throw std::length_error(tier == Tier::host ? "host pool full" : "device pool full");

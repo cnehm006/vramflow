@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <source_location>
 #include <stdexcept>
@@ -31,7 +32,12 @@ void rejects(F action, std::source_location where = std::source_location::curren
 
 void slot_reuse() {
     rejects<std::invalid_argument>([] { BlockTable empty(0, 0); });
+    rejects<std::length_error>([] { BlockTable huge(std::numeric_limits<std::size_t>::max(), 1); });
     BlockTable table(0, 1), other(0, 1);
+    const auto invalid = static_cast<Tier>(2);
+    rejects<std::invalid_argument>([&] { (void)table.allocate(invalid); });
+    rejects<std::invalid_argument>([&] { (void)table.free_slots(invalid); });
+    check(table.free_slots(device) == 1);
     const auto original = table.allocate(device);
     const auto foreign = other.allocate(device);
     rejects<std::invalid_argument>([&] { table.release(foreign); });
