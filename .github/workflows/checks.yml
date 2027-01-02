@@ -18,12 +18,15 @@ jobs:
           python3 -m venv .venv
           source .venv/bin/activate
           python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy==2.2.6
+          python -m pip install numpy==2.2.6 pybind11==3.0.1
           python -m unittest discover -s tests -v
       - name: Build the host executable
         run: |
+          source .venv/bin/activate
           bash scripts/fetch-cuda.sh
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVRAMFLOW_LOCAL_CUDA=ON
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVRAMFLOW_LOCAL_CUDA=ON \
+            -DVRAMFLOW_PYTHON=ON -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
           cmake --build build
+          PYTHONPATH=build python -c 'from _vramflow import HostPool'
       - name: Check CLI behavior without a GPU
         run: ctest --test-dir build --output-on-failure

@@ -1,7 +1,5 @@
 #include "vramflow/block_store.hpp"
 
-#include <cuda_runtime_api.h>
-
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -97,6 +95,25 @@ struct BlockStore::State {
         checked(cudaMemcpy(dst, src, bytes, kind), "blocking copy");
         checked(cudaStreamSynchronize(nullptr), "wait for blocking copy");
     }
+
+    void validate_buffer(std::span<const std::byte> buffer, cudaStream_t stream) {
+        if (buffer.size() != bytes)
+            throw std::invalid_argument("CUDA buffer must be exactly one block");
+        cudaPointerAttributes attrs{};
+        checked(cudaPointerGetAttributes(&attrs, buffer.data()), "identify CUDA buffer");
+        if (attrs.type != cudaMemoryTypeDevice || attrs.device != gpu)
+            throw std::invalid_argument("buffer must be on the pool's CUDA device");
+        // A captured copy could outlive the pinned block and its owner.
+        cudaStreamCaptureStatus capture;
+        checked(cudaStreamIsCapturing(stream, &capture), "check stream capture");
+        if (capture != cudaStreamCaptureStatusNone)
+            throw std::logic_error("cannot copy host blocks during CUDA graph capture");
+    }
+
+    void copy_on_stream(void* dst, const void* src, cudaMemcpyKind kind, cudaStream_t stream) {
+        checked(cudaMemcpyAsync(dst, src, bytes, kind, stream), "copy on caller stream");
+        checked(cudaStreamSynchronize(stream), "wait for caller stream");
+    }
 };
 
 BlockStore::BlockStore(std::size_t bytes, std::size_t hosts, std::size_t devices)
@@ -154,6 +171,29 @@ std::vector<std::byte> BlockStore::read(BlockId id) {
     }
     s.table.touch(id);
     return result;
+}
+
+BlockId BlockStore::put_from_device(std::span<const std::byte> src, cudaStream_t stream) {
+    std::scoped_lock lock(mutex_);
+    auto& s = state();
+    UseDevice guard(s.gpu);
+    s.validate_buffer(src, stream);
+    const auto id = s.table.allocate(Tier::host);
+    auto* dst = s.address(s.table.info(id).location);
+    s.copy_on_stream(dst, src.data(), cudaMemcpyDeviceToHost, stream);
+    return id;
+}
+
+void BlockStore::load_to_device(BlockId id, std::span<std::byte> dst, cudaStream_t stream) {
+    std::scoped_lock lock(mutex_);
+    auto& s = state();
+    const auto block = s.table.info(id);
+    if (block.pending || block.location.tier != Tier::host)
+        throw std::logic_error("load requires an idle host block");
+    UseDevice guard(s.gpu);
+    s.validate_buffer(dst, stream);
+    s.copy_on_stream(dst.data(), s.address(block.location), cudaMemcpyHostToDevice, stream);
+    s.table.touch(id);
 }
 
 void BlockStore::move_sync(BlockId id) {

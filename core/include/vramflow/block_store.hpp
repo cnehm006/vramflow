@@ -2,6 +2,8 @@
 
 #include "vramflow/block_table.hpp"
 
+#include <cuda_runtime_api.h>
+
 #include <memory>
 #include <mutex>
 #include <span>
@@ -20,6 +22,12 @@ public:
     // The store owns its copy. No caller buffer remains in use after put or read.
     BlockId put(Tier tier, std::span<const std::byte> data);
     std::vector<std::byte> read(BlockId id);
+
+    // The caller owns the CUDA buffer and stream on the store's device.
+    // Both copies finish on that stream before the caller can reuse either slot.
+    BlockId put_from_device(std::span<const std::byte> src, cudaStream_t stream);
+    void load_to_device(BlockId id, std::span<std::byte> dst, cudaStream_t stream);
+
     void release(BlockId id);
     void pin(BlockId id);
     void unpin(BlockId id);
