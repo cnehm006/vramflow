@@ -65,3 +65,30 @@ the run. The file records both top choices, the maximum and mean absolute
 error and aggregate transfer counts. It does not store prompts or full
 logits. See the [design notes](decisions.md) for the cache contract and
 precision limits.
+
+## Time the same request with three cache layouts
+
+After setup, run the short benchmark or add `--suite full` for all four
+cases. Choose a fresh output directory and supply your own power conditions.
+
+```bash
+PYTHONPATH=build/phase3 OMP_NUM_THREADS=2 python -m inference.benchmark \
+  --suite full --out runs/speed --power-note "AC, Windows Balanced. WSL2, clocks not locked."
+```
+
+The benchmark compares the original `stream_logits` path, the optional
+[`layer_logits` path](../inference/layer.py) and a GPU-only DynamicCache.
+All three use the same 1,024-token prefill chunks, full FP32 precision,
+inputs and eight greedy choices. Each has a fresh cache per request.
+An untimed replay checks every score against the unsplit GPU reference.
+One additional ID-only request per mode warms the timing path. The six
+timed rounds cover all mode orders and verify every returned token ID.
+
+`metadata.json` stores host wall times in nanoseconds. Request time starts
+with model and inputs on device, includes cache setup and teardown, and
+ends after synchronization. First-token time ends when the first ID arrives
+on the host. The seven remaining intervals measure decode. Timed calls
+return only IDs. Peak allocated bytes include the loaded model and live
+PyTorch CUDA tensors. They exclude pinned RAM, allocator reserves, driver
+overhead and allocations outside PyTorch. PyTorch can reuse cached pinned
+allocations across requests while the native pool allocates on each request.
