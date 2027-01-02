@@ -11,8 +11,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check the calculator and benchmark analysis
-        run: python3 -m unittest discover -s tests -v
+      - name: Test the calculator, benchmarks and attention
+        env:
+          OMP_NUM_THREADS: 2
+        run: |
+          python3 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==2.2.6
+          python -m unittest discover -s tests -v
       - name: Build the host executable
         run: |
           bash scripts/fetch-cuda.sh

@@ -1,5 +1,25 @@
 # Engineering decisions
 
+## One softmax across the entire prefix
+
+Attention weights must sum to one across **all** visible keys for each query.
+Giving two blocks equal weight just because each has its own softmax would
+give a one-token tail as much influence as a block of hundreds of equal scores.
+
+Keep a running maximum, a sum of exponentials and a weighted sum of values.
+Whenever a larger score arrives, multiply both sums by
+`exp(old_max - new_max)` before adding the new contributions. Divide once at
+the end. This is the online softmax used in [FlashAttention](https://arxiv.org/abs/2205.14135).
+The implementation uses PyTorch operations and FP32 accumulators. Queries
+start at an absolute offset so a decode step can see its whole prefix.
+
+The independent check uses PyTorch scaled dot product attention in FP64 on
+the CPU, with the same rounded inputs and an explicit causal mask. Absolute
+and relative tolerances are respectively 2e-6 and 1e-5 for FP32, 5e-4 and
+1e-3 for FP16, and 4e-3 and 8e-3 for BF16. The reduced precision bounds
+allow about one output rounding step near one, with an absolute floor for
+values near zero. These are test thresholds for the selected inputs.
+
 ## When a slot can be reused
 
 The [16 MiB copy measurements](../results/transfer-01/) left more than a millisecond between the CPU getting control back and observing completion. A block therefore keeps its source slot while a copy owns a second slot at the destination.
