@@ -1,5 +1,5 @@
 // Measure one completed copy at a time. Every sample gets an independent byte check.
-#include <cuda_runtime_api.h>
+#include "device_info.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,11 +18,7 @@ using Byte = unsigned char;
 using Clock = std::chrono::steady_clock;
 using Micros = std::chrono::duration<double, std::micro>;
 
-void check(cudaError_t status, const char* call) {
-    if (status != cudaSuccess)
-        throw std::runtime_error(std::string(call) + ": " + cudaGetErrorString(status));
-}
-#define CUDA(call) check((call), #call)
+#define CUDA(call) benchmark::check((call), #call)
 
 struct Options {
     int bytes = 1048576;
@@ -51,23 +47,6 @@ Options options(int argc, char** argv) {
         else throw std::invalid_argument("unknown option " + std::string(arg));
     }
     return opt;
-}
-
-void describe_device() {
-    CUDA(cudaSetDevice(0));
-    cudaDeviceProp prop{};
-    CUDA(cudaGetDeviceProperties(&prop, 0));
-    int driver = 0, runtime = 0;
-    CUDA(cudaDriverGetVersion(&driver));
-    CUDA(cudaRuntimeGetVersion(&runtime));
-    std::size_t available = 0, total = 0;
-    CUDA(cudaMemGetInfo(&available, &total));
-    std::cerr << "{\"gpu\":" << std::quoted(prop.name) << ",\"device\":0"
-              << ",\"device_bytes\":" << total << ",\"free_bytes\":" << available
-              << ",\"driver_api\":" << driver << ",\"runtime\":" << runtime
-              << ",\"compute_capability\":\"" << prop.major << '.' << prop.minor << '"'
-              << ",\"async_engines\":" << prop.asyncEngineCount
-              << ",\"compiler\":" << std::quoted(__VERSION__) << "}\n";
 }
 
 // Each handle has a single owner, including when a subsequent allocation fails.
@@ -169,7 +148,7 @@ public:
 };
 
 void run(Options opt) {
-    describe_device();
+    benchmark::describe_device();
     Experiment experiment(opt.bytes);
     std::cout << "bytes,host_memory,api,direction,trial,call_us,completion_us,event_us,verified\n"
               << std::fixed << std::setprecision(6);
