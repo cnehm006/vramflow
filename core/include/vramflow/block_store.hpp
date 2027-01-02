@@ -42,7 +42,9 @@ public:
     [[nodiscard]] bool poll(Transfer op);
     void wait(Transfer op);
     void cancel(Transfer op);  // Wait for the copy, then discard the destination.
-    void close();             // Drain both queues and invalidate all handles.
+    // Device selection failure leaves only close() available for retry. Once
+    // draining starts, release everything and report the first cleanup error.
+    void close();
 
 private:
     struct State;

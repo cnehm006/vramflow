@@ -68,6 +68,12 @@ if(BUILD_TESTING)
   option(VRAMFLOW_GPU_TESTS "Enable tests requiring a working NVIDIA GPU" OFF)
   add_executable(block_store_test tests/block_store_test.cpp)
   target_link_libraries(block_store_test PRIVATE vramflow_store Threads::Threads)
+  # Inject CUDA failures with the real headers and a CPU-only test runtime.
+  add_executable(block_store_fault_test tests/block_store_fault_test.cpp core/src/block_store.cpp)
+  target_include_directories(block_store_fault_test SYSTEM PRIVATE
+    $<TARGET_PROPERTY:vramflow_cuda,INTERFACE_INCLUDE_DIRECTORIES>)
+  target_link_libraries(block_store_fault_test PRIVATE vramflow_blocks Threads::Threads)
+  add_test(NAME block_store_fault COMMAND block_store_fault_test)
   if(VRAMFLOW_GPU_TESTS)
     add_test(NAME block_store COMMAND block_store_test)
     add_test(NAME block_trace COMMAND vramflow-block-trace --bytes 65537 --warmup 1 --trials 2)

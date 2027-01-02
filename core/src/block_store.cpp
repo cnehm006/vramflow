@@ -5,6 +5,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace vramflow {
 namespace {
@@ -13,16 +14,16 @@ void check(cudaError_t status, const char* operation) {
         throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
 }
 
-// CUDA's device selection belongs to the calling thread.
-struct UseDevice {
-    int previous;
-    bool changed;
-    explicit UseDevice(int target) {
-        check(cudaGetDevice(&previous), "get current device");
-        changed = previous != target;
-        if (changed) check(cudaSetDevice(target), "select pool device");
+struct Cleanup {
+    cudaError_t status = cudaSuccess;
+    const char* operation = nullptr;
+
+    void record(cudaError_t result, const char* step) noexcept {
+        if (status == cudaSuccess && result != cudaSuccess) {
+            status = result;
+            operation = step;
+        }
     }
-    ~UseDevice() { if (changed) cudaSetDevice(previous); }
 };
 
 template<class T, auto destroy>
@@ -31,7 +32,10 @@ struct Resource {
     Resource() = default;
     Resource(const Resource&) = delete;
     Resource& operator=(const Resource&) = delete;
-    ~Resource() { if (value) destroy(value); }
+    cudaError_t reset() noexcept {
+        return value ? destroy(std::exchange(value, T{})) : cudaSuccess;
+    }
+    ~Resource() { reset(); }
 };
 
 using Stream = Resource<cudaStream_t, cudaStreamDestroy>;
@@ -91,6 +95,39 @@ struct BlockStore::State {
         check(status, operation);
     }
 
+    // Selection is per thread. Even a device query can report a prior async error.
+    struct UseDevice {
+        State& state;
+        int previous;
+        bool changed;
+        explicit UseDevice(State& s) : state(s) {
+            s.checked(cudaGetDevice(&previous), "get current device");
+            changed = previous != s.gpu;
+            if (changed) s.checked(cudaSetDevice(s.gpu), "select pool device");
+        }
+        cudaError_t restore() noexcept {
+            if (!std::exchange(changed, false)) return cudaSuccess;
+            const auto status = cudaSetDevice(previous);
+            if (status != cudaSuccess) state.faulted = true;
+            return status;
+        }
+        void finish() { check(restore(), "restore caller device"); }
+        ~UseDevice() { restore(); }
+    };
+
+    Cleanup shutdown() noexcept {
+        Cleanup result;
+        result.record(cudaStreamSynchronize(uploads.value), "drain upload stream");
+        result.record(cudaStreamSynchronize(downloads.value), "drain download stream");
+        for (auto& event : events)
+            result.record(event.reset(), "destroy completion event");
+        result.record(uploads.reset(), "destroy upload stream");
+        result.record(downloads.reset(), "destroy download stream");
+        result.record(device.reset(), "free device pool");
+        result.record(host.reset(), "free pinned host pool");
+        return result;
+    }
+
     void copy(void* dst, const void* src, cudaMemcpyKind kind) {
         checked(cudaMemcpy(dst, src, bytes, kind), "blocking copy");
         checked(cudaStreamSynchronize(nullptr), "wait for blocking copy");
@@ -123,7 +160,8 @@ BlockStore::~BlockStore() {
     try {
         close();
     } catch (...) {
-        // Explicit close reports errors. Destruction must not throw.
+        // Device selection failed. Still attempt both drains before freeing memory.
+        if (state_) state_->shutdown();
     }
 }
 
@@ -136,23 +174,26 @@ BlockStore::State& BlockStore::state() const {
 void BlockStore::close() {
     std::scoped_lock lock(mutex_);
     if (!state_) return;
-    UseDevice guard(state_->gpu);
-    const auto upload_status = cudaStreamSynchronize(state_->uploads.value);
-    const auto download_status = cudaStreamSynchronize(state_->downloads.value);
+    Cleanup result;
+    {
+        State::UseDevice guard(*state_);
+        result = state_->shutdown();
+        result.record(guard.restore(), "restore caller device");
+    }
     state_.reset();
-    check(upload_status, "drain upload stream");
-    check(download_status, "drain download stream");
+    check(result.status, result.operation);
 }
 
 BlockId BlockStore::put(Tier tier, std::span<const std::byte> data) {
     std::scoped_lock lock(mutex_);
     auto& s = state();
     if (data.size() != s.bytes) throw std::invalid_argument("input must be exactly one block");
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     const auto id = s.table.allocate(tier);
     auto* dst = s.address(s.table.info(id).location);
     if (tier == Tier::host) std::memcpy(dst, data.data(), s.bytes);
     else s.copy(dst, data.data(), cudaMemcpyHostToDevice);
+    guard.finish();
     return id;
 }
 
@@ -166,8 +207,9 @@ std::vector<std::byte> BlockStore::read(BlockId id) {
     if (block.location.tier == Tier::host) {
         std::memcpy(result.data(), src, s.bytes);
     } else {
-        UseDevice guard(s.gpu);
+        State::UseDevice guard(s);
         s.copy(result.data(), src, cudaMemcpyDeviceToHost);
+        guard.finish();
     }
     s.table.touch(id);
     return result;
@@ -176,11 +218,12 @@ std::vector<std::byte> BlockStore::read(BlockId id) {
 BlockId BlockStore::put_from_device(std::span<const std::byte> src, cudaStream_t stream) {
     std::scoped_lock lock(mutex_);
     auto& s = state();
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     s.validate_buffer(src, stream);
     const auto id = s.table.allocate(Tier::host);
     auto* dst = s.address(s.table.info(id).location);
     s.copy_on_stream(dst, src.data(), cudaMemcpyDeviceToHost, stream);
+    guard.finish();
     return id;
 }
 
@@ -190,32 +233,35 @@ void BlockStore::load_to_device(BlockId id, std::span<std::byte> dst, cudaStream
     const auto block = s.table.info(id);
     if (block.pending || block.location.tier != Tier::host)
         throw std::logic_error("load requires an idle host block");
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     s.validate_buffer(dst, stream);
     s.copy_on_stream(dst.data(), s.address(block.location), cudaMemcpyHostToDevice, stream);
+    guard.finish();
     s.table.touch(id);
 }
 
 void BlockStore::move_sync(BlockId id) {
     std::scoped_lock lock(mutex_);
     auto& s = state();
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     const auto op = s.table.begin_move(id);
     const auto block = s.table.moving(op);
     s.copy(s.address(*block.pending), s.address(block.location), direction(block));
+    guard.finish();
     s.table.finish(op, true);
 }
 
 Transfer BlockStore::submit(BlockId id) {
     std::scoped_lock lock(mutex_);
     auto& s = state();
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     const auto op = s.table.begin_move(id);
     const auto block = s.table.moving(op);
     const auto stream = block.location.tier == Tier::host ? s.uploads.value : s.downloads.value;
     s.checked(cudaMemcpyAsync(s.address(*block.pending), s.address(block.location),
                               s.bytes, direction(block), stream), "submit copy");
     s.checked(cudaEventRecord(s.event(block), stream), "record copy completion");
+    guard.finish();
     return op;
 }
 
@@ -223,10 +269,12 @@ bool BlockStore::retire(Transfer op, bool blocking, bool commit) {
     std::scoped_lock lock(mutex_);
     auto& s = state();
     const auto event = s.event(s.table.moving(op));
-    UseDevice guard(s.gpu);
+    State::UseDevice guard(s);
     const auto status = blocking ? cudaEventSynchronize(event) : cudaEventQuery(event);
-    if (!blocking && status == cudaErrorNotReady) return false;
-    s.checked(status, "check copy completion");
+    const bool pending = !blocking && status == cudaErrorNotReady;
+    if (!pending) s.checked(status, "check copy completion");
+    guard.finish();
+    if (pending) return false;
     s.table.finish(op, commit);
     return true;
 }
