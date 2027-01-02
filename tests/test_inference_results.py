@@ -10,12 +10,12 @@ ARCHIVE = Path(__file__).resolve().parents[1] / "results" / "inference-01" / "va
 
 
 class InferenceResults(unittest.TestCase):
-    @unittest.skipUnless(ARCHIVE.is_file(), "inference-01 has not been archived yet")
     def test_inference_01(self):
         run = json.loads(ARCHIVE.read_text(encoding="utf-8"))
         self.assertEqual(run["status"], "passed")
         self.assertIs(run["git_dirty"], False)
-        self.assertRegex(run["git_sha"], r"^[0-9a-f]{40}\Z")
+        self.assertEqual(run["git_sha"], "db2af9fd0ba750271ecd7fcd3785a8ab5057a345")
+        self.assertEqual(run["suite"], "full")
         self.assertEqual(run["model"], "HuggingFaceTB/SmolLM2-135M")
         self.assertEqual(run["revision"], "93efa2f097d58c2a74874c7e644dbc9b0cee75a2")
         self.assertEqual(run["dtype"], "float32")

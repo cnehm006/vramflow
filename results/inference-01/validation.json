@@ -1,0 +1,399 @@
+{
+  "git_sha": "db2af9fd0ba750271ecd7fcd3785a8ab5057a345",
+  "git_dirty": false,
+  "os": "Ubuntu 24.04.2 LTS",
+  "kernel_release": "5.15.167.4-microsoft-standard-WSL2",
+  "cpu": "Intel(R) Core(TM) i9-14900HX",
+  "python": "3.12.3",
+  "started_utc": "2027-01-02T05:41:42.535245+00:00",
+  "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU",
+  "gpu_before": {
+    "driver_version": "591.86",
+    "power_W": "29.77",
+    "temperature_C": "37",
+    "graphics_MHz": "1455",
+    "memory_MHz": "9000"
+  },
+  "torch": "2.10.0+cu128",
+  "cuda": "12.8",
+  "transformers": "4.57.6",
+  "tokenizers": "0.22.2",
+  "model": "HuggingFaceTB/SmolLM2-135M",
+  "revision": "93efa2f097d58c2a74874c7e644dbc9b0cee75a2",
+  "dtype": "float32",
+  "seed": 17,
+  "reference": "sdpa + DynamicCache",
+  "offload": "synchronous HostPool",
+  "suite": "full",
+  "atol": 0.002,
+  "steps": 8,
+  "block_tokens": 256,
+  "prefill_tokens": 1024,
+  "status": "passed",
+  "cases": [
+    {
+      "prompt_tokens": 255,
+      "batch": 2,
+      "block_bytes": 786432,
+      "blocks_written": 30,
+      "blocks_read": 210,
+      "predictions": [
+        {
+          "step": 0,
+          "sequence": 0,
+          "reference_id": 16804,
+          "offload_id": 16804,
+          "max_abs_error": 2.86102294921875e-05,
+          "mean_abs_error": 9.424580639461055e-06
+        },
+        {
+          "step": 0,
+          "sequence": 1,
+          "reference_id": 5670,
+          "offload_id": 5670,
+          "max_abs_error": 2.384185791015625e-05,
+          "mean_abs_error": 8.468007460275354e-06
+        },
+        {
+          "step": 1,
+          "sequence": 0,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 2.2411346435546875e-05,
+          "mean_abs_error": 6.649664404297558e-06
+        },
+        {
+          "step": 1,
+          "sequence": 1,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 1.33514404296875e-05,
+          "mean_abs_error": 2.798709526056579e-06
+        },
+        {
+          "step": 2,
+          "sequence": 0,
+          "reference_id": 198,
+          "offload_id": 198,
+          "max_abs_error": 1.4781951904296875e-05,
+          "mean_abs_error": 2.536855693809533e-06
+        },
+        {
+          "step": 2,
+          "sequence": 1,
+          "reference_id": 198,
+          "offload_id": 198,
+          "max_abs_error": 2.002716064453125e-05,
+          "mean_abs_error": 7.030096336772355e-06
+        },
+        {
+          "step": 3,
+          "sequence": 0,
+          "reference_id": 46081,
+          "offload_id": 46081,
+          "max_abs_error": 1.71661376953125e-05,
+          "mean_abs_error": 2.8785240526000657e-06
+        },
+        {
+          "step": 3,
+          "sequence": 1,
+          "reference_id": 15064,
+          "offload_id": 15064,
+          "max_abs_error": 2.6702880859375e-05,
+          "mean_abs_error": 5.222944309934974e-06
+        },
+        {
+          "step": 4,
+          "sequence": 0,
+          "reference_id": 216,
+          "offload_id": 216,
+          "max_abs_error": 1.9550323486328125e-05,
+          "mean_abs_error": 6.46436349901099e-06
+        },
+        {
+          "step": 4,
+          "sequence": 1,
+          "reference_id": 216,
+          "offload_id": 216,
+          "max_abs_error": 1.33514404296875e-05,
+          "mean_abs_error": 2.210358009809473e-06
+        },
+        {
+          "step": 5,
+          "sequence": 0,
+          "reference_id": 33,
+          "offload_id": 33,
+          "max_abs_error": 1.621246337890625e-05,
+          "mean_abs_error": 2.22774178837426e-06
+        },
+        {
+          "step": 5,
+          "sequence": 1,
+          "reference_id": 33,
+          "offload_id": 33,
+          "max_abs_error": 1.9073486328125e-05,
+          "mean_abs_error": 6.64800366697212e-06
+        },
+        {
+          "step": 6,
+          "sequence": 0,
+          "reference_id": 37,
+          "offload_id": 37,
+          "max_abs_error": 1.9550323486328125e-05,
+          "mean_abs_error": 5.935912668064702e-06
+        },
+        {
+          "step": 6,
+          "sequence": 1,
+          "reference_id": 37,
+          "offload_id": 37,
+          "max_abs_error": 1.52587890625e-05,
+          "mean_abs_error": 3.246482871569848e-06
+        },
+        {
+          "step": 7,
+          "sequence": 0,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 1.2874603271484375e-05,
+          "mean_abs_error": 2.0383376977406442e-06
+        },
+        {
+          "step": 7,
+          "sequence": 1,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 1.430511474609375e-05,
+          "mean_abs_error": 2.7069360536794798e-06
+        }
+      ]
+    },
+    {
+      "prompt_tokens": 2048,
+      "batch": 1,
+      "block_bytes": 393216,
+      "blocks_written": 240,
+      "blocks_read": 2040,
+      "predictions": [
+        {
+          "step": 0,
+          "sequence": 0,
+          "reference_id": 4870,
+          "offload_id": 4870,
+          "max_abs_error": 4.100799560546875e-05,
+          "mean_abs_error": 9.346880991264092e-06
+        },
+        {
+          "step": 1,
+          "sequence": 0,
+          "reference_id": 327,
+          "offload_id": 327,
+          "max_abs_error": 2.288818359375e-05,
+          "mean_abs_error": 4.635094986345696e-06
+        },
+        {
+          "step": 2,
+          "sequence": 0,
+          "reference_id": 216,
+          "offload_id": 216,
+          "max_abs_error": 3.0994415283203125e-05,
+          "mean_abs_error": 1.2590951541824325e-05
+        },
+        {
+          "step": 3,
+          "sequence": 0,
+          "reference_id": 34,
+          "offload_id": 34,
+          "max_abs_error": 1.621246337890625e-05,
+          "mean_abs_error": 2.6591199760635695e-06
+        },
+        {
+          "step": 4,
+          "sequence": 0,
+          "reference_id": 33,
+          "offload_id": 33,
+          "max_abs_error": 2.0503997802734375e-05,
+          "mean_abs_error": 4.52613797582065e-06
+        },
+        {
+          "step": 5,
+          "sequence": 0,
+          "reference_id": 3487,
+          "offload_id": 3487,
+          "max_abs_error": 2.893805503845215e-05,
+          "mean_abs_error": 1.1097038926285071e-05
+        },
+        {
+          "step": 6,
+          "sequence": 0,
+          "reference_id": 1092,
+          "offload_id": 1092,
+          "max_abs_error": 3.4809112548828125e-05,
+          "mean_abs_error": 1.1156310885477675e-05
+        },
+        {
+          "step": 7,
+          "sequence": 0,
+          "reference_id": 16804,
+          "offload_id": 16804,
+          "max_abs_error": 2.47955322265625e-05,
+          "mean_abs_error": 3.883792639195842e-06
+        }
+      ]
+    },
+    {
+      "prompt_tokens": 4096,
+      "batch": 1,
+      "block_bytes": 393216,
+      "blocks_written": 480,
+      "blocks_read": 4560,
+      "predictions": [
+        {
+          "step": 0,
+          "sequence": 0,
+          "reference_id": 41,
+          "offload_id": 41,
+          "max_abs_error": 6.29425048828125e-05,
+          "mean_abs_error": 2.1081410523038357e-05
+        },
+        {
+          "step": 1,
+          "sequence": 0,
+          "reference_id": 3487,
+          "offload_id": 3487,
+          "max_abs_error": 7.367134094238281e-05,
+          "mean_abs_error": 3.1007347236785186e-05
+        },
+        {
+          "step": 2,
+          "sequence": 0,
+          "reference_id": 1092,
+          "offload_id": 1092,
+          "max_abs_error": 4.00543212890625e-05,
+          "mean_abs_error": 1.1300258014064942e-05
+        },
+        {
+          "step": 3,
+          "sequence": 0,
+          "reference_id": 16804,
+          "offload_id": 16804,
+          "max_abs_error": 4.1484832763671875e-05,
+          "mean_abs_error": 6.789724845172411e-06
+        },
+        {
+          "step": 4,
+          "sequence": 0,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 6.175041198730469e-05,
+          "mean_abs_error": 3.075379299843917e-05
+        },
+        {
+          "step": 5,
+          "sequence": 0,
+          "reference_id": 198,
+          "offload_id": 198,
+          "max_abs_error": 4.1484832763671875e-05,
+          "mean_abs_error": 1.067393501822759e-05
+        },
+        {
+          "step": 6,
+          "sequence": 0,
+          "reference_id": 46081,
+          "offload_id": 46081,
+          "max_abs_error": 8.296966552734375e-05,
+          "mean_abs_error": 4.484258715820033e-05
+        },
+        {
+          "step": 7,
+          "sequence": 0,
+          "reference_id": 216,
+          "offload_id": 216,
+          "max_abs_error": 6.29425048828125e-05,
+          "mean_abs_error": 3.257245301332053e-05
+        }
+      ]
+    },
+    {
+      "prompt_tokens": 8184,
+      "batch": 1,
+      "block_bytes": 393216,
+      "blocks_written": 930,
+      "blocks_read": 10800,
+      "predictions": [
+        {
+          "step": 0,
+          "sequence": 0,
+          "reference_id": 32,
+          "offload_id": 32,
+          "max_abs_error": 0.00011301040649414062,
+          "mean_abs_error": 3.233153741651525e-05
+        },
+        {
+          "step": 1,
+          "sequence": 0,
+          "reference_id": 3487,
+          "offload_id": 3487,
+          "max_abs_error": 7.867813110351562e-05,
+          "mean_abs_error": 2.4910709726100322e-05
+        },
+        {
+          "step": 2,
+          "sequence": 0,
+          "reference_id": 1092,
+          "offload_id": 1092,
+          "max_abs_error": 6.532669067382812e-05,
+          "mean_abs_error": 1.1371433250436288e-05
+        },
+        {
+          "step": 3,
+          "sequence": 0,
+          "reference_id": 16804,
+          "offload_id": 16804,
+          "max_abs_error": 0.00022792816162109375,
+          "mean_abs_error": 0.00014093210578873064
+        },
+        {
+          "step": 4,
+          "sequence": 0,
+          "reference_id": 30,
+          "offload_id": 30,
+          "max_abs_error": 4.5299530029296875e-05,
+          "mean_abs_error": 8.748368903373679e-06
+        },
+        {
+          "step": 5,
+          "sequence": 0,
+          "reference_id": 198,
+          "offload_id": 198,
+          "max_abs_error": 6.866455078125e-05,
+          "mean_abs_error": 2.8273962622430798e-05
+        },
+        {
+          "step": 6,
+          "sequence": 0,
+          "reference_id": 46081,
+          "offload_id": 46081,
+          "max_abs_error": 7.534027099609375e-05,
+          "mean_abs_error": 2.5107340964799125e-05
+        },
+        {
+          "step": 7,
+          "sequence": 0,
+          "reference_id": 216,
+          "offload_id": 216,
+          "max_abs_error": 0.0001354217529296875,
+          "mean_abs_error": 5.759584776872847e-05
+        }
+      ]
+    }
+  ],
+  "vocab_size": 49152,
+  "gpu_after": {
+    "driver_version": "591.86",
+    "power_W": "29.17",
+    "temperature_C": "40",
+    "graphics_MHz": "1110",
+    "memory_MHz": "9000"
+  }
+}

@@ -20,12 +20,14 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Build [bounded host and device pools](decisions.md#moving-blocks-between-the-two-pools). Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
 - [x] Demonstrate safe asynchronous movement and [compare traces against synchronous movement](../results/blocks-01/).
 
-**Review before inference.** In the 1 MiB trace, why did each offload path reserve three device slots for two resident blocks? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
+**Review.** In the 1 MiB trace, why did each offload path reserve three device slots for two resident blocks? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
 
 ## 3. Validate inference · weeks 4–5
 
-- [ ] Test chunked attention against a PyTorch reference with dtype-specific tolerances, causal masks and extreme inputs.
-- [ ] Pin one supported model and cache interface. Compare logits and deterministic generation with and without offload.
+- [x] Test [chunked attention](../tests/test_attention.py) against a PyTorch reference with dtype-specific tolerances, causal masks and extreme inputs.
+- [x] Pin [SmolLM2-135M and the Transformers cache interface](inference.md). Compare [logits and deterministic generation](../results/inference-01/) with and without offload.
+
+**Review.** Why is it wrong to average the attention outputs of two unequal blocks? In the longest run, why did the adapter read 4,050 MiB from RAM when the finished blocks occupied only 348.75 MiB?
 
 ## 4. Evaluate adaptive scheduling · weeks 6–7
 

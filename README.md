@@ -8,6 +8,8 @@ The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. A Pyt
 
 ## Does offloading change what the model generates?
 
+On an RTX 4090 Laptop GPU, [all 40 greedy token choices matched](results/inference-01/). The largest absolute difference across 1,966,080 next-token scores was 0.000228. Both paths fit on this GPU. Speed and peak memory are still open questions.
+
 [Set up the inference check](docs/inference.md) to run SmolLM2-135M on a single NVIDIA GPU. Compare every next-token score with an all-GPU Transformers reference. The quick check starts two sequences just before a block fills. The full check goes up to 8,184 input tokens plus eight generated tokens.
 
 ```bash
