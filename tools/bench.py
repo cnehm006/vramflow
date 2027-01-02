@@ -2,12 +2,14 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import math
 import platform
 import re
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
@@ -66,7 +68,7 @@ def probe(*cmd):
     """Optional metadata probes never save diagnostics, which can include private paths."""
     try:
         proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         return None
     return proc.stdout.strip() if proc.returncode == 0 else None
 
@@ -128,48 +130,74 @@ def write_csv(path, header, rows):
         writer.writerows(rows)
 
 
-def run(args):
-    args.out.mkdir(parents=True, exist_ok=False)
-    raw, summary = [], []
-    binary = (ROOT / args.binary).resolve()
-    public_binary = str(binary.relative_to(ROOT)) if binary.is_relative_to(ROOT) else binary.name
+def binary_digest(binary):
+    digest = hashlib.sha256()
+    with binary.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@contextmanager
+def recording(out, binary, power_note, **settings):
+    """Keep a public-safe audit trail even when launch or validation fails."""
+    out.mkdir(parents=True, exist_ok=False)
     metadata = {
-        **environment(),
+        **environment(), **settings,
         "started_utc": datetime.now(timezone.utc).isoformat(),
-        "power_note": args.power_note,
-        "methods": {
-            "p95": "nearest rank, ceil(0.95 * trials)",
-            "completion_mad_us": "unscaled median absolute deviation from median completion time",
-            "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
-            "null": "unavailable",
-        },
-        "commands": [],
+        "power_note": power_note,
         "status": "failed",
         "gpu_before": gpu_snapshot(),
     }
     try:
-        for size in args.sizes:
-            flags = ["--bytes", str(size), "--trials", str(args.trials), "--warmup", str(args.warmup)]
-            record = {"argv": [public_binary, *flags]}
-            metadata["commands"].append(record)
-            proc = subprocess.run([binary, *flags], cwd=ROOT, capture_output=True, text=True)
-            record["exit_code"] = proc.returncode
-            if proc.returncode:
-                detail = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "no diagnostic"
-                raise ValueError(f"benchmark failed at {size} bytes (exit {proc.returncode}): {detail}")
-            record["hardware"] = hardware(proc.stderr)
-            rows, stats = analyze(proc.stdout, size, args.trials)
+        metadata["binary_sha256"] = binary_digest(binary)
+        yield metadata
+        metadata["status"] = "complete"
+    except Exception as exc:
+        # Messages can contain private paths, machine names or raw stderr.
+        metadata["failure_type"] = type(exc).__name__
+        raise
+    finally:
+        metadata["gpu_after"] = gpu_snapshot()
+        metadata["finished_utc"] = datetime.now(timezone.utc).isoformat()
+        with (out / "metadata.json").open("x", encoding="utf-8") as stream:
+            json.dump(metadata, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+
+
+def execute(binary, record):
+    flags = record["argv"][1:]
+    proc = subprocess.run([binary, *flags], cwd=ROOT, capture_output=True, text=True)
+    record["exit_code"] = proc.returncode
+    if proc.returncode:
+        detail = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "no diagnostic"
+        raise ValueError(f"{binary.name} {' '.join(flags)} failed (exit {proc.returncode}): {detail}")
+    record["hardware"] = hardware(proc.stderr)
+    return proc.stdout
+
+
+def run(args):
+    raw, summary = [], []
+    binary = (ROOT / args.binary).resolve()
+    public_binary = str(binary.relative_to(ROOT)) if binary.is_relative_to(ROOT) else binary.name
+    commands = [
+        {"argv": [public_binary, "--bytes", str(size), "--trials", str(args.trials),
+                  "--warmup", str(args.warmup)]}
+        for size in args.sizes
+    ]
+    methods = {
+        "p95": "nearest rank, ceil(0.95 * trials)",
+        "completion_mad_us": "unscaled median absolute deviation from median completion time",
+        "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
+        "null": "unavailable",
+    }
+    with recording(args.out, binary, args.power_note, commands=commands, methods=methods):
+        for size, record in zip(args.sizes, commands):
+            rows, stats = analyze(execute(binary, record), size, args.trials)
             raw.extend(rows)
             summary.extend(stats)
         write_csv(args.out / "raw.csv", RAW, raw)
         write_csv(args.out / "summary.csv", SUMMARY, summary)
-        metadata["status"] = "complete"
-    finally:
-        metadata["gpu_after"] = gpu_snapshot()
-        metadata["finished_utc"] = datetime.now(timezone.utc).isoformat()
-        with (args.out / "metadata.json").open("x", encoding="utf-8") as stream:
-            json.dump(metadata, stream, indent=2, allow_nan=False)
-            stream.write("\n")
 
 
 def main(argv=None):

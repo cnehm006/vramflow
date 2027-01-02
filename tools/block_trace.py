@@ -3,10 +3,7 @@
 import argparse
 import csv
 import io
-import json
 import math
-import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
@@ -84,33 +81,18 @@ def analyze(text, size, trials):
 
 
 def run(args):
-    if args.out.exists():
-        raise FileExistsError(args.out)
     command = ["build/vramflow-block-trace", "--bytes", str(args.bytes), "--trials",
                str(args.trials), "--warmup", str(args.warmup)]
-    metadata = {
-        **bench.environment(), "argv": command, "power_note": args.power_note,
-        "gpu_before": bench.gpu_snapshot(), "started_utc": datetime.now(timezone.utc).isoformat(),
-        "methods": {
-            "miss_p95": "nearest rank across all measured misses in each mode",
-            "trace_median_us": "median of summed request completion times per trial, including hits",
-            "empty_fields": "no applicable observations",
-        },
+    binary = bench.ROOT / command[0]
+    methods = {
+        "miss_p95": "nearest rank across all measured misses in each mode",
+        "trace_median_us": "median of summed request completion times per trial, including hits",
+        "empty_fields": "no applicable observations",
     }
-    proc = subprocess.run(command, cwd=bench.ROOT, text=True, capture_output=True)
-    if proc.returncode:
-        detail = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "no diagnostic"
-        raise ValueError(f"trace failed (exit {proc.returncode}): {detail}")
-    metadata["finished_utc"] = datetime.now(timezone.utc).isoformat()
-    metadata["gpu_after"] = bench.gpu_snapshot()
-    metadata["hardware"] = bench.hardware(proc.stderr)
-    rows, summary = analyze(proc.stdout, args.bytes, args.trials)
-    args.out.mkdir(parents=True)
-    bench.write_csv(args.out / "raw.csv", RAW, rows)
-    bench.write_csv(args.out / "summary.csv", SUMMARY, summary)
-    with (args.out / "metadata.json").open("x", encoding="utf-8") as stream:
-        json.dump(metadata, stream, indent=2, allow_nan=False)
-        stream.write("\n")
+    with bench.recording(args.out, binary, args.power_note, argv=command, methods=methods) as metadata:
+        rows, summary = analyze(bench.execute(binary, metadata), args.bytes, args.trials)
+        bench.write_csv(args.out / "raw.csv", RAW, rows)
+        bench.write_csv(args.out / "summary.csv", SUMMARY, summary)
     print(f"Saved {len(rows)} verified block requests.")
 
 

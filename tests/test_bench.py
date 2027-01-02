@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 import json
 import subprocess
@@ -80,7 +81,9 @@ class RunTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name) / "results"
-        self.args = ["--out", str(self.out), "--binary", str(Path(tmp.name) / "test-bin"),
+        self.binary = Path(tmp.name) / "test-bin"
+        self.binary.write_bytes(b"test executable")
+        self.args = ["--out", str(self.out), "--binary", str(self.binary),
                      "--sizes", "1000", "2000", "--trials", "1", "--warmup", "0",
                      "--power-note", "AC, balanced"]
 
@@ -100,6 +103,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(execute.call_args.args[0][1:], ["--bytes", "2000", "--trials", "1", "--warmup", "0"])
         metadata = json.loads((self.out / "metadata.json").read_text())
         self.assertEqual(metadata["status"], "complete")
+        self.assertEqual(metadata["binary_sha256"], hashlib.sha256(b"test executable").hexdigest())
         self.assertEqual(metadata["power_note"], "AC, balanced")
         self.assertFalse(metadata["git_dirty"])
         self.assertEqual(metadata["commands"][0]["hardware"], DEVICE)
@@ -113,9 +117,10 @@ class RunTests(unittest.TestCase):
             bench.main(self.args)
         self.assertEqual(execute.call_count, 2)
 
-    @patch.object(bench, "probe", return_value=None)
+    @patch.object(bench, "environment", return_value={})
+    @patch.object(bench, "gpu_snapshot", return_value=None)
     @patch.object(bench.subprocess, "run")
-    def test_failure_does_not_publish_partial_data_or_stderr(self, execute, probe):
+    def test_failure_does_not_publish_partial_data_or_stderr(self, execute, snapshot, environment):
         execute.side_effect = [
             subprocess.CompletedProcess([], 0, csv_text(), json.dumps(DEVICE)),
             subprocess.CompletedProcess([], 1, "", "private/diagnostic\nround trip failed at byte 7\n"),
@@ -130,6 +135,19 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("round trip failed", text)
         self.assertEqual(json.loads(text)["status"], "failed")
         self.assertEqual(json.loads(text)["commands"][-1]["exit_code"], 1)
+
+    @patch.object(bench, "probe", return_value=None)
+    def test_missing_binary_leaves_safe_failure_metadata(self, probe):
+        self.binary.unlink()
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            bench.main(self.args)
+        text = (self.out / "metadata.json").read_text()
+        self.assertNotIn(self.binary.parent.name, text)
+        meta = json.loads(text)
+        self.assertEqual(meta["status"], "failed")
+        self.assertEqual(meta["failure_type"], "FileNotFoundError")
+        self.assertEqual(meta["commands"][0]["argv"][0], "test-bin")
+        self.assertNotIn("binary_sha256", meta)
 
     def test_invalid_settings(self):
         for flags in (

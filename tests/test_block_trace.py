@@ -80,26 +80,38 @@ class BlockTraceTests(unittest.TestCase):
 
     @patch.object(block_trace.bench, "environment", return_value={"git_dirty": False})
     @patch.object(block_trace.bench, "gpu_snapshot", return_value=None)
-    @patch.object(block_trace.subprocess, "run")
+    @patch.object(block_trace.bench.subprocess, "run")
     def test_publish_only_verified_output(self, execute, snapshot, environment):
         device = {
             "gpu": "Test GPU", "device": 0, "device_bytes": 2048, "free_bytes": 1024,
             "driver_api": 12090, "runtime": 12090, "compute_capability": "8.9",
             "async_engines": 2, "compiler": "13.3.0",
         }
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp, patch.object(block_trace.bench, "ROOT", Path(temp)):
+            binary = Path(temp) / "build/vramflow-block-trace"
+            binary.parent.mkdir()
+            binary.write_bytes(b"test executable")
             out = Path(temp) / "test"
             argv = ["--out", str(out), "--bytes", "64", "--trials", "1", "--warmup", "0"]
-            for proc in [subprocess.CompletedProcess([], 1, "", "failed"),
+            for proc in [subprocess.CompletedProcess([], 1, "", "private diagnostic"),
                          subprocess.CompletedProcess([], 0, "", json.dumps(device))]:
                 execute.return_value = proc
+                failed = Path(temp) / f"failed-{proc.returncode}"
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                    block_trace.main(argv)
-                self.assertFalse(out.exists())
+                    block_trace.main(["--out", str(failed), *argv[2:]])
+                self.assertEqual([p.name for p in failed.iterdir()], ["metadata.json"])
+                text = (failed / "metadata.json").read_text()
+                self.assertNotIn("private diagnostic", text)
+                meta = json.loads(text)
+                self.assertEqual(meta["status"], "failed")
+                self.assertEqual(meta["exit_code"], proc.returncode)
+                self.assertEqual(meta["argv"][1:], argv[2:])
             execute.return_value = subprocess.CompletedProcess([], 0, trace(), json.dumps(device))
             with redirect_stdout(io.StringIO()):
                 block_trace.main(argv)
             meta = json.loads((out / "metadata.json").read_text())
+            self.assertEqual(meta["status"], "complete")
+            self.assertRegex(meta["binary_sha256"], r"^[a-f0-9]{64}$")
             self.assertEqual(meta["hardware"], device)
             self.assertEqual(meta["argv"][1:], argv[2:])
             self.assertEqual((out / "raw.csv").read_text(), trace())
