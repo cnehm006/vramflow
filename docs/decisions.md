@@ -24,6 +24,23 @@ and says nothing about the benefit of overlap. Use one exclusive model call
 at a time with equal-length, unpadded inputs. The pool belongs to one request.
 There is no beam search, cache reuse between requests or arbitrary masking.
 
+## Stage one layer at a time
+
+The optional [layer path](../inference/layer.py) keeps the same block size and
+stores sealed blocks in a contiguous PyTorch pinned tensor per request.
+Token position is the outer dimension within each layer, followed by K/V,
+batch, KV head and head width. That layout lets one upload fetch all older
+blocks for the current layer. Append its short device tail and new K/V in
+a shared workspace. Copy newly sealed positions to RAM once, and let
+Transformers SDPA attend to the assembled prefix before reusing the workspace.
+
+Copies and attention use the same CUDA stream. The request drains the stream
+even after failure. This removes waits between individual blocks, at the
+cost of staging a whole layer and using SDPA's temporary storage. The
+original block path stays available for tighter GPU budgets. Neither path
+prefetches future layers. A timing callback retrieves only the greedy token
+IDs on the host. Separate validation calls retain every logit.
+
 ## One softmax across the entire prefix
 
 Attention weights must sum to one across **all** visible keys for each query.

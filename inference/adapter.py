@@ -108,7 +108,7 @@ AttentionInterface.register(BACKEND, _stream)
 AttentionMaskInterface.register(BACKEND, _mask)
 
 
-def _generate(model, input_ids, steps, prefill_tokens, cache, **kwargs):
+def _generate(model, input_ids, steps, prefill_tokens, cache, *, on_token=None, **kwargs):
     def forward(ids):
         result = model(input_ids=ids, past_key_values=cache, use_cache=True,
                        logits_to_keep=1, **kwargs)
@@ -116,20 +116,23 @@ def _generate(model, input_ids, steps, prefill_tokens, cache, **kwargs):
 
     for part in input_ids.split(prefill_tokens, dim=1):
         logits = forward(part)
-    scores = [logits.cpu()]
-    for _ in range(steps - 1):
-        logits = forward(logits.argmax(-1, keepdim=True))
-        scores.append(logits.cpu())
+    scores = []
+    for step in range(steps):
+        if step:
+            logits = forward(next_ids)
+        if on_token is None:
+            scores.append(logits.cpu())
+            if step + 1 == steps:
+                break
+        next_ids = logits.argmax(-1, keepdim=True)
+        if on_token is not None:
+            # The timed path only waits for the selected IDs, never the vocabulary.
+            scores.append(next_ids[:, 0].cpu())
+            on_token()
     return torch.stack(scores)
 
 
-@torch.inference_mode()
-def stream_logits(model, input_ids, *, steps, block_tokens, prefill_tokens, pool_factory=None):
-    """Return [step, batch, vocab] greedy logits and aggregate transfer counts.
-
-    Own the model exclusively during this call. Every row is a full sequence
-    of the same length, with no padding. The cache dies with the request.
-    """
+def _check_request(model, input_ids, steps, block_tokens, prefill_tokens):
     config = model.config
     if model.training or config.model_type != "llama":
         raise ValueError("expected a Llama model in eval mode")
@@ -146,6 +149,20 @@ def stream_logits(model, input_ids, *, steps, block_tokens, prefill_tokens, pool
     vocab = model.get_input_embeddings().num_embeddings
     if not ((input_ids >= 0) & (input_ids < vocab)).all().item():
         raise ValueError("token ID outside the model vocabulary")
+    return batch, total
+
+
+@torch.inference_mode()
+def stream_logits(model, input_ids, *, steps, block_tokens, prefill_tokens, pool_factory=None,
+                  on_token=None):
+    """Return greedy logits [step, batch, vocab] and aggregate transfer counts.
+
+    With on_token, return IDs [step, batch] and call it after each host arrival.
+    Own the model exclusively during this call. Every row is a full sequence
+    of the same length, with no padding. The cache dies with the request.
+    """
+    batch, total = _check_request(model, input_ids, steps, block_tokens, prefill_tokens)
+    config = model.config
     if pool_factory is None:
         if model.device.type != "cuda" or model.device.index != torch.cuda.current_device():
             raise ValueError("the native pool requires the model on the current CUDA device")
@@ -163,7 +180,8 @@ def stream_logits(model, input_ids, *, steps, block_tokens, prefill_tokens, pool
         model.set_attn_implementation(BACKEND)
         if config._attn_implementation != BACKEND:
             raise RuntimeError("model did not select the VRAMFlow attention backend")
-        scores = _generate(model, input_ids, steps, prefill_tokens, cache, vramflow_cache=cache)
+        scores = _generate(model, input_ids, steps, prefill_tokens, cache, on_token=on_token,
+                           vramflow_cache=cache)
         if any(layer.length != total for layer in cache.layers):
             raise RuntimeError("incomplete layer cache")
         return scores, stats
