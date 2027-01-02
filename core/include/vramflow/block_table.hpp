@@ -16,15 +16,16 @@ struct Slot {
 };
 
 // Slot numbers can change on every copy. The logical ID survives those moves.
+// Generation zero is reserved so even a default-constructed handle is invalid.
 struct BlockId {
-    std::size_t index;
-    std::uint64_t generation;
+    std::size_t index = 0;
+    std::uint64_t generation = 0;
     bool operator==(const BlockId&) const = default;
 };
 
 struct Transfer {
     BlockId id;
-    std::uint64_t attempt;
+    std::uint64_t attempt = 0;
 };
 
 struct BlockInfo {

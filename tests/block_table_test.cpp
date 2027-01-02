@@ -3,16 +3,23 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <list>
+#include <random>
 #include <set>
 #include <source_location>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace {
 using namespace vramflow;
 using enum Tier;
+
+static_assert(!std::is_copy_constructible_v<BlockTable> && !std::is_move_constructible_v<BlockTable>);
+static_assert(!std::is_copy_assignable_v<BlockTable> && !std::is_move_assignable_v<BlockTable>);
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
     if (!ok)
@@ -109,6 +116,30 @@ void reservation_and_retry() {
     check(table.free_slots(host) == 2 && table.lru_device() == b);
 }
 
+void expired_tickets() {
+    BlockTable table(1, 1);
+    constexpr BlockId empty_id;
+    constexpr Transfer empty_ticket;
+    static_assert(empty_id.generation == 0 && empty_ticket.id.generation == 0 &&
+                  empty_ticket.attempt == 0);
+    auto first = table.allocate(host);
+    auto previous = table.begin_move(first);
+    table.finish(previous, false);
+    table.release(first);
+
+    // Same logical index and attempt number, but a different allocation.
+    auto next = table.allocate(host);
+    auto current = table.begin_move(next);
+    check(first.index == next.index && first != next && previous.attempt == current.attempt);
+    rejects<std::invalid_argument>([&] { table.release(empty_id); });
+    rejects<std::invalid_argument>([&] { table.finish(empty_ticket, true); });
+    rejects<std::invalid_argument>([&] { table.finish(previous, false); });
+    rejects<std::invalid_argument>([&] { table.finish(previous, true); });
+    check(table.free_slots(host) == 0 && table.free_slots(device) == 0);
+    table.finish(current, true);
+    check(table.free_slots(host) == 1 && table.lru_device() == next);
+}
+
 // Two uploads and two downloads, across every completion order and cancellation mask.
 void interleaved_copies() {
     std::array<unsigned, 4> order{0, 1, 2, 3};
@@ -150,6 +181,95 @@ void interleaved_copies() {
         }
     } while (std::next_permutation(order.begin(), order.end()));
 }
+
+// The model stores live blocks in order of use. It has no timestamps, free
+// lists or generation counters. The table chooses physical slot numbers.
+void mixed_operations(std::size_t hosts, std::size_t devices) {
+    struct Live {
+        BlockId id;
+        Slot source;
+        unsigned pins = 0;
+        std::optional<Slot> destination;
+        Transfer ticket;
+    };
+    BlockTable table(hosts, devices);
+    std::list<Live> lru;
+    std::mt19937 rng(0x5a17);
+    auto space = [&](Tier tier) {
+        std::size_t remaining = tier == host ? hosts : devices;
+        for (const auto& block : lru) {
+            if (block.source.tier == tier) --remaining;
+            if (block.destination && block.destination->tier == tier) --remaining;
+        }
+        return remaining;
+    };
+
+    for (unsigned step = 0; step < 5000; ++step) {
+        if (lru.empty() || rng() % 5 == 0) {
+            const auto tier = rng() % 2 ? host : device;
+            if (space(tier)) {
+                const auto id = table.allocate(tier);
+                const auto slot = table.info(id).location;
+                check(slot.tier == tier);
+                lru.push_back({id, slot, 0, {}, {}});
+            } else {
+                rejects<std::length_error>([&] { (void)table.allocate(tier); });
+            }
+        } else {
+            auto it = std::next(lru.begin(), static_cast<std::ptrdiff_t>(rng() % lru.size()));
+            const auto id = it->id;
+            if (it->destination) {
+                const bool commit = rng() % 2;
+                table.finish(it->ticket, commit);
+                if (commit) {
+                    it->source = *it->destination;
+                    lru.splice(lru.end(), lru, it);
+                }
+                it->destination.reset();
+            } else if (it->pins && rng() % 2) {
+                table.unpin(id);
+                --it->pins;
+            } else if (rng() % 4 == 0) {
+                table.pin(id);
+                ++it->pins;
+            } else if (it->pins || rng() % 3 == 0) {
+                table.touch(id);
+                lru.splice(lru.end(), lru, it);
+            } else if (rng() % 2) {
+                table.release(id);
+                lru.erase(it);
+                rejects<std::invalid_argument>([&] { (void)table.info(id); });
+            } else {
+                const auto tier = it->source.tier == host ? device : host;
+                if (space(tier)) {
+                    it->ticket = table.begin_move(id);
+                    it->destination = table.moving(it->ticket).pending;
+                    check(it->destination && it->destination->tier == tier);
+                } else {
+                    rejects<std::length_error>([&] { (void)table.begin_move(id); });
+                }
+            }
+        }
+
+        std::set<std::pair<Tier, std::size_t>> used;
+        auto claim = [&](Slot slot) {
+            check(slot.index < (slot.tier == host ? hosts : devices));
+            check(used.emplace(slot.tier, slot.index).second);
+        };
+        std::optional<BlockId> victim;
+        for (const auto& block : lru) {
+            auto info = table.info(block.id);
+            check(info.location == block.source && info.pending == block.destination);
+            check(info.pins == block.pins);
+            claim(block.source);
+            if (block.destination) claim(*block.destination);
+            if (!victim && !block.destination && !block.pins && block.source.tier == device)
+                victim = block.id;
+        }
+        check(table.lru_device() == victim);
+        for (auto tier : {host, device}) check(table.free_slots(tier) == space(tier));
+    }
+}
 } // namespace
 
 int main() {
@@ -157,7 +277,13 @@ int main() {
         slot_reuse();
         eviction_order();
         reservation_and_retry();
+        expired_tickets();
         interleaved_copies();
+        mixed_operations(0, 2);
+        mixed_operations(2, 0);
+        mixed_operations(1, 1);
+        mixed_operations(2, 5);
+        mixed_operations(5, 2);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
