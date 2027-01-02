@@ -33,10 +33,12 @@ def analyze(text, size, trials):
 
     # The executable rotates mode order, keeping the eight requests of each trial together.
     traces = {mode: {} for mode in MODES}
+    first_round = []
     for offset in range(0, len(rows), width):
         mode, trial = rows[offset][:2]
-        if mode not in traces or trial != str(offset // (width * len(MODES)) + 1) or trial in traces[mode]:
+        if mode not in traces or trial in traces[mode]:
             raise ValueError("unexpected mode or trial")
+        bench.check_rotation(first_round, offset // width, len(MODES), trial, mode)
         traces[mode][trial] = rows[offset:offset + width]
 
     summary = []
@@ -55,12 +57,12 @@ def analyze(text, size, trials):
                 moved = 0 if hit else 2 * size
                 if len(row) != len(RAW) or row[:6] != expected or row[-1] != str(moved):
                     raise ValueError(f"invalid replacement at {mode} trial {trial} step {step}")
-                complete = float(row[7])
-                if not math.isfinite(complete) or complete < 0:
+                complete = bench.duration(row[7])
+                if not hit and not complete:
                     raise ValueError("invalid completion time")
                 if not hit and mode == "async_lru":
-                    submit = float(row[6])
-                    if not 0 <= submit <= complete:
+                    submit = bench.duration(row[6])
+                    if submit > complete:
                         raise ValueError("invalid submission time")
                     submits.append(submit)
                 elif row[6]:
@@ -81,9 +83,9 @@ def analyze(text, size, trials):
 
 
 def run(args):
-    command = ["build/vramflow-block-trace", "--bytes", str(args.bytes), "--trials",
+    binary, public_binary = bench.executable(args.binary)
+    command = [public_binary, "--bytes", str(args.bytes), "--trials",
                str(args.trials), "--warmup", str(args.warmup)]
-    binary = bench.ROOT / command[0]
     methods = {
         "miss_p95": "nearest rank across all measured misses in each mode",
         "trace_median_us": "median of summed request completion times per trial, including hits",
@@ -91,6 +93,7 @@ def run(args):
     }
     with bench.recording(args.out, binary, args.power_note, argv=command, methods=methods) as metadata:
         rows, summary = analyze(bench.execute(binary, metadata), args.bytes, args.trials)
+        bench.check_binary(binary, metadata)
         bench.write_csv(args.out / "raw.csv", RAW, rows)
         bench.write_csv(args.out / "summary.csv", SUMMARY, summary)
     print(f"Saved {len(rows)} verified block requests.")
@@ -99,6 +102,8 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
+    parser.add_argument("--binary", type=Path, default=Path("build/vramflow-block-trace"),
+                        help="trace executable relative to the repository root")
     parser.add_argument("--bytes", type=int, default=1048576, help="bytes per block")
     parser.add_argument("--trials", type=int, default=24, help="measured trials per mode")
     parser.add_argument("--warmup", type=int, default=4, help="discarded trials per mode")

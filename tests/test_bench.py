@@ -21,11 +21,12 @@ DEVICE = {
 
 def csv_text(size=1000, trials=1):
     lines = ["bytes,host_memory,api,direction,trial,call_us,completion_us,event_us,verified"]
-    for memory in ("pageable", "pinned"):
-        for api in ("sync", "async"):
-            for direction in ("h2d", "d2h"):
-                for i in range(1, trials + 1):
-                    lines.append(f"{size},{memory},{api},{direction},{i},0,{i},0,1")
+    modes = [(memory, api, direction) for memory in ("pageable", "pinned")
+             for api in ("sync", "async") for direction in ("h2d", "d2h")]
+    for i in range(1, trials + 1):
+        for memory, api, direction in modes:
+            lines.append(f"{size},{memory},{api},{direction},{i},0,{i},0,1")
+        modes.append(modes.pop(0))
     return "\n".join(lines) + "\n"
 
 
@@ -52,7 +53,7 @@ class AnalyzeTests(unittest.TestCase):
         for index, value in (
             (0, "1001"), (1, "other"), (2, "bad"), (3, "h2h"), (4, "0"),
             (4, "2"), (5, "-1"), (5, "1.1"), (6, "0"), (6, "inf"), (6, "NaN"), (7, "-1"),
-            (7, "bad"), (8, "0"), (8, "1,extra"),
+            (6, "1_0"), (6, "1e-320"), (7, "1e308"), (7, "bad"), (8, "0"), (8, "1,extra"),
         ):
             fields = lines[1].split(",")
             fields[index] = value
@@ -60,11 +61,21 @@ class AnalyzeTests(unittest.TestCase):
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 bench.analyze(broken, 1000, 1)
 
+    def test_reject_unbalanced_sweep(self):
+        lines = csv_text(trials=2).splitlines()
+        lines.insert(9, lines.pop())  # undo the second round's rotation
+        with self.assertRaisesRegex(ValueError, "rotate"):
+            bench.analyze("\n".join(lines), 1000, 2)
+
     def test_metadata_schema(self):
         self.assertEqual(bench.hardware(json.dumps({**DEVICE, "hostname": "private"})), DEVICE)
         for bad in ("{}", "not JSON", json.dumps(DEVICE) + "\nprivate diagnostic"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 bench.hardware(bad)
+        for field, value in (("device", 1), ("free_bytes", 2049), ("compute_capability", "unknown"),
+                             ("gpu", "test\nprivate"), ("runtime", True)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                bench.hardware(json.dumps({**DEVICE, field: value}))
 
     def test_unavailable_telemetry(self):
         with patch.object(bench, "probe", return_value="600.1, [N/A], 52, 1500, [Not Supported]"):
@@ -148,6 +159,38 @@ class RunTests(unittest.TestCase):
         self.assertEqual(meta["failure_type"], "FileNotFoundError")
         self.assertEqual(meta["commands"][0]["argv"][0], "test-bin")
         self.assertNotIn("binary_sha256", meta)
+
+    @patch.object(bench, "environment", return_value={})
+    @patch.object(bench, "gpu_snapshot", return_value=None)
+    @patch.object(bench.subprocess, "run")
+    def test_rebuild_during_sweep_prevents_publication(self, execute, snapshot, environment):
+        def run(argv, **kwargs):
+            if argv[2] == "2000":
+                self.binary.write_bytes(b"new executable")
+            return subprocess.CompletedProcess(argv, 0, csv_text(int(argv[2])), json.dumps(DEVICE))
+
+        execute.side_effect = run
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            bench.main(self.args)
+        self.assertIn("executable changed", stderr.getvalue())
+        self.assertEqual([p.name for p in self.out.iterdir()], ["metadata.json"])
+        meta = json.loads((self.out / "metadata.json").read_text())
+        self.assertEqual(meta["status"], "failed")
+        self.assertEqual(meta["binary_sha256"], hashlib.sha256(b"test executable").hexdigest())
+
+    @patch.object(bench, "environment", return_value={})
+    @patch.object(bench, "gpu_snapshot", return_value=None)
+    @patch.object(bench.subprocess, "run")
+    def test_do_not_combine_different_devices(self, execute, snapshot, environment):
+        execute.side_effect = [
+            subprocess.CompletedProcess([], 0, csv_text(), json.dumps(DEVICE)),
+            subprocess.CompletedProcess([], 0, csv_text(2000), json.dumps({**DEVICE, "gpu": "GPU B"})),
+        ]
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            bench.main(self.args)
+        self.assertIn("changed during sweep", stderr.getvalue())
+        self.assertFalse((self.out / "raw.csv").exists())
+        self.assertEqual(json.loads((self.out / "metadata.json").read_text())["status"], "failed")
 
     def test_invalid_settings(self):
         for flags in (

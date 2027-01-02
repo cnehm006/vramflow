@@ -40,8 +40,14 @@ class BlockTraceTests(unittest.TestCase):
                     metadata = json.loads((folder / "metadata.json").read_text())
                     self.assertIs(metadata["git_dirty"], False)
                     self.assertEqual(metadata["git_sha"], "7cd2e6fb6be85aa84168800aa82da9b721a14b5a")
-                    self.assertEqual(metadata["argv"][1:],
-                                     ["--bytes", str(size), "--trials", "24", "--warmup", "4"])
+                    self.assertEqual(metadata["argv"], [
+                        "build/vramflow-block-trace", "--bytes", str(size),
+                        "--trials", "24", "--warmup", "4",
+                    ])
+                    hardware = block_trace.bench.hardware(json.dumps(metadata["hardware"]))
+                    self.assertEqual(hardware["gpu"], "NVIDIA GeForce RTX 4090 Laptop GPU")
+                    for snapshot in ("gpu_before", "gpu_after"):
+                        self.assertEqual(metadata[snapshot]["driver_version"], "591.86")
                     _, computed = block_trace.analyze((folder / "raw.csv").read_text(), size, 24)
                     with (folder / "summary.csv").open(newline="") as f:
                         header, *saved = csv.reader(f)
@@ -72,11 +78,19 @@ class BlockTraceTests(unittest.TestCase):
         for index, value in (
             (0, "gpu_only"), (1, "2"), (2, "3"), (3, "0"), (4, "1"), (5, "0"),
             (6, ""), (6, "-1"), (6, "1.1"), (6, "NaN"), (7, "-1"), (7, "inf"), (8, "64"),
+            (7, "1_0"), (7, "1e308"),
         ):
             row = lines[2].split(",")
             row[index] = value
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 block_trace.analyze("\n".join(lines[:2] + [",".join(row)] + lines[3:]), 64, 1)
+
+    def test_reject_zero_duration_misses_and_lost_rotation(self):
+        with self.assertRaisesRegex(ValueError, "completion"):
+            block_trace.analyze(trace().replace("0.5,1,128", "0,0,128"), 64, 1)
+        lines = trace(2).splitlines()
+        with self.assertRaisesRegex(ValueError, "rotate"):
+            block_trace.analyze("\n".join(lines[:25] + lines[-8:] + lines[25:-8]), 64, 2)
 
     @patch.object(block_trace.bench, "environment", return_value={"git_dirty": False})
     @patch.object(block_trace.bench, "gpu_snapshot", return_value=None)
@@ -88,11 +102,12 @@ class BlockTraceTests(unittest.TestCase):
             "async_engines": 2, "compiler": "13.3.0",
         }
         with tempfile.TemporaryDirectory() as temp, patch.object(block_trace.bench, "ROOT", Path(temp)):
-            binary = Path(temp) / "build/vramflow-block-trace"
+            binary = Path(temp) / "other-build/vramflow-block-trace"
             binary.parent.mkdir()
             binary.write_bytes(b"test executable")
             out = Path(temp) / "test"
-            argv = ["--out", str(out), "--bytes", "64", "--trials", "1", "--warmup", "0"]
+            argv = ["--out", str(out), "--binary", "other-build/vramflow-block-trace",
+                    "--bytes", "64", "--trials", "1", "--warmup", "0"]
             for proc in [subprocess.CompletedProcess([], 1, "", "private diagnostic"),
                          subprocess.CompletedProcess([], 0, "", json.dumps(device))]:
                 execute.return_value = proc
@@ -105,7 +120,7 @@ class BlockTraceTests(unittest.TestCase):
                 meta = json.loads(text)
                 self.assertEqual(meta["status"], "failed")
                 self.assertEqual(meta["exit_code"], proc.returncode)
-                self.assertEqual(meta["argv"][1:], argv[2:])
+                self.assertEqual(meta["argv"], argv[3:])
             execute.return_value = subprocess.CompletedProcess([], 0, trace(), json.dumps(device))
             with redirect_stdout(io.StringIO()):
                 block_trace.main(argv)
@@ -113,7 +128,8 @@ class BlockTraceTests(unittest.TestCase):
             self.assertEqual(meta["status"], "complete")
             self.assertRegex(meta["binary_sha256"], r"^[a-f0-9]{64}$")
             self.assertEqual(meta["hardware"], device)
-            self.assertEqual(meta["argv"][1:], argv[2:])
+            self.assertEqual(meta["argv"], argv[3:])
+            self.assertEqual(execute.call_args.args[0][0], binary.resolve())
             self.assertEqual((out / "raw.csv").read_text(), trace())
             self.assertEqual(len((out / "summary.csv").read_text().splitlines()), 4)
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

@@ -40,22 +40,44 @@ def summarize(size, mode, samples):
     return row
 
 
+def duration(text):
+    # Both executables emit unsigned fixed-point microseconds. A 64-bit
+    # whole part needs at most 20 digits, with up to six fractional digits.
+    # float() alone accepts underscores, exponents and underflow to zero.
+    if not re.fullmatch(r"[0-9]{1,20}(?:\.[0-9]{1,6})?", text):
+        raise ValueError("invalid timing format")
+    return float(text)
+
+
+def check_rotation(first_round, index, modes, trial, mode):
+    # Warm-ups determine which mode starts the first recorded round.
+    round_index, offset = divmod(index, modes)
+    if trial != str(round_index + 1):
+        raise ValueError("trial out of order")
+    if not round_index:
+        first_round.append(mode)
+    elif mode != first_round[(offset + round_index) % modes]:
+        raise ValueError("mode order did not rotate")
+
+
 def analyze(text, size, trials):
     reader = csv.reader(io.StringIO(text), strict=True)
     if next(reader, None) != RAW:
         raise ValueError("unexpected CSV header")
     groups = {mode: {} for mode in MODES}
     rows = []
+    first_round = []
     for row in reader:
         if len(row) != len(RAW) or row[0] != str(size) or row[-1] != "1":
             raise ValueError("malformed, wrong-size or unverified sample")
         mode = tuple(row[1:4])
-        trial = int(row[4])
-        if mode not in groups or not 1 <= trial <= trials or trial in groups[mode] or row[4] != str(trial):
+        trial = row[4]
+        if mode not in groups or trial in groups[mode]:
             raise ValueError("unexpected or duplicate trial")
-        times = tuple(map(float, row[5:8]))
-        call, completed, event = times
-        if not all(map(math.isfinite, times)) or not (0 <= call <= completed and completed > 0 and event >= 0):
+        check_rotation(first_round, len(rows), len(MODES), trial, mode)
+        times = tuple(map(duration, row[5:8]))
+        call, completed, _ = times
+        if call > completed or not completed:
             raise ValueError("invalid timing")
         groups[mode][trial] = times
         rows.append(row)
@@ -116,10 +138,14 @@ def hardware(stderr):
     result = {key: data[key] for key in HARDWARE}
     for key, value in result.items():
         if key in ("gpu", "compiler", "compute_capability"):
-            if not isinstance(value, str) or not value.strip():
+            if not isinstance(value, str) or not value.strip() or not value.isprintable():
                 raise ValueError("invalid hardware description")
         elif type(value) is not int or value < 0:
             raise ValueError("invalid hardware metadata")
+    if result["device"] != 0 or not result["device_bytes"] or result["free_bytes"] > result["device_bytes"]:
+        raise ValueError("inconsistent device or memory capacity")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", result["compute_capability"]):
+        raise ValueError("invalid compute capability")
     return result
 
 
@@ -136,6 +162,11 @@ def binary_digest(binary):
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def check_binary(binary, metadata):
+    if binary_digest(binary) != metadata["binary_sha256"]:
+        raise ValueError("benchmark executable changed during measurement")
 
 
 @contextmanager
@@ -176,10 +207,15 @@ def execute(binary, record):
     return proc.stdout
 
 
+def executable(path):
+    binary = (ROOT / path).resolve()
+    public_name = binary.relative_to(ROOT).as_posix() if binary.is_relative_to(ROOT) else binary.name
+    return binary, public_name
+
+
 def run(args):
     raw, summary = [], []
-    binary = (ROOT / args.binary).resolve()
-    public_binary = str(binary.relative_to(ROOT)) if binary.is_relative_to(ROOT) else binary.name
+    binary, public_binary = executable(args.binary)
     commands = [
         {"argv": [public_binary, "--bytes", str(size), "--trials", str(args.trials),
                   "--warmup", str(args.warmup)]}
@@ -191,11 +227,15 @@ def run(args):
         "median_GB_s": "median of one-way bytes / completion_us / 1000, decimal GB/s",
         "null": "unavailable",
     }
-    with recording(args.out, binary, args.power_note, commands=commands, methods=methods):
+    with recording(args.out, binary, args.power_note, commands=commands, methods=methods) as metadata:
         for size, record in zip(args.sizes, commands):
             rows, stats = analyze(execute(binary, record), size, args.trials)
+            if any(record["hardware"][key] != commands[0]["hardware"][key]
+                   for key in HARDWARE if key != "free_bytes"):
+                raise ValueError("benchmark device or build changed during sweep")
             raw.extend(rows)
             summary.extend(stats)
+        check_binary(binary, metadata)
         write_csv(args.out / "raw.csv", RAW, raw)
         write_csv(args.out / "summary.csv", SUMMARY, summary)
 

@@ -19,16 +19,28 @@ class ArchivedMeasurements(unittest.TestCase):
                 self.assertEqual(meta["status"], "complete")
                 self.assertIs(meta["git_dirty"], False)
                 self.assertEqual(meta["git_sha"], "53b422c0f6bd9fffcd1d8f5961325fef195eca25")
+                sizes = (4096, 1048576, 16777216)
+                for size, command in zip(sizes, meta["commands"], strict=True):
+                    self.assertEqual(command["exit_code"], 0)
+                    self.assertEqual(command["argv"], [
+                        "build/vramflow-transfer", "--bytes", str(size),
+                        "--trials", "24", "--warmup", "4",
+                    ])
+                    self.assertEqual(command["hardware"]["gpu"], "NVIDIA GeForce RTX 4090 Laptop GPU")
+                    self.assertEqual(bench.hardware(json.dumps(command["hardware"])), command["hardware"])
+                for snapshot in ("gpu_before", "gpu_after"):
+                    self.assertEqual(meta[snapshot]["driver_version"], "591.86")
                 with (folder / "raw.csv").open(newline="") as f:
                     header, *samples = csv.reader(f)
                 self.assertEqual(header, bench.RAW)
                 self.assertEqual(len(samples), 576)
                 expected = []
-                for size in (4096, 1048576, 16777216):
+                count = 24 * len(bench.MODES)
+                for index, size in enumerate(sizes):
                     buf = io.StringIO()
                     writer = csv.writer(buf)
                     writer.writerow(header)
-                    writer.writerows(r for r in samples if r[0] == str(size))
+                    writer.writerows(samples[index * count:(index + 1) * count])
                     _, groups = bench.analyze(buf.getvalue(), size, 24)
                     expected.extend(groups)
                 with (folder / "summary.csv").open(newline="") as f:
