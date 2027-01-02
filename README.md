@@ -2,9 +2,19 @@
 
 VRAMFlow is an experiment in running longer contexts on a single GPU. Moving part of a transformer's key/value (KV) cache into system RAM frees up GPU memory. The catch is that the next token may need those same keys and values again.
 
-The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. You can replay a short request sequence, check which blocks get evicted and compare blocking copies with asynchronous ones. The blocks hold test data for now. Model inference and adaptive prefetching are still on the [roadmap](docs/checklist.md).
+The C++ runtime moves fixed-size blocks between GPU memory and pinned RAM. A Python adapter streams a real transformer's cache through one reusable GPU buffer. The transfer and eviction benchmarks can also run without installing PyTorch.
 
 [Prior art](docs/prior-art.md) · [Design notes](docs/decisions.md) · [How the benchmark works](docs/measurements.md)
+
+## Does offloading change what the model generates?
+
+[Set up the inference check](docs/inference.md) to run SmolLM2-135M on a single NVIDIA GPU. Compare every next-token score with an all-GPU Transformers reference. The quick check starts two sequences just before a block fills. The full check goes up to 8,184 input tokens plus eight generated tokens.
+
+```bash
+PYTHONPATH=build/phase3 python -m inference.validate --out runs/quick
+```
+
+The adapter sends completed blocks to RAM and reads them back synchronously. It checks numerical agreement before any attempt to overlap copies with computation.
 
 ## What happens when the cache fills up?
 
