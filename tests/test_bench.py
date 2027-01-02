@@ -91,6 +91,12 @@ class RunTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # Keep the test binary outside the checkout even when TMPDIR is inside it.
+        checkout = Path(tmp.name) / "checkout"
+        checkout.mkdir()
+        root = patch.object(bench, "ROOT", checkout)
+        root.start()
+        self.addCleanup(root.stop)
         self.out = Path(tmp.name) / "results"
         self.binary = Path(tmp.name) / "test-bin"
         self.binary.write_bytes(b"test executable")
@@ -192,11 +198,24 @@ class RunTests(unittest.TestCase):
         self.assertFalse((self.out / "raw.csv").exists())
         self.assertEqual(json.loads((self.out / "metadata.json").read_text())["status"], "failed")
 
-    def test_invalid_settings(self):
+    @patch.object(bench, "run")
+    def test_default_and_repeated_sizes(self, run):
+        for flags, sizes in (
+            ([], [4096, 1048576, 16777216]),
+            (["--sizes", "8192", "4096", "--sizes", "65537"], [8192, 4096, 65537]),
+        ):
+            with self.subTest(flags=flags), redirect_stdout(io.StringIO()):
+                bench.main(["--out", str(self.out), *flags])
+                self.assertEqual(run.call_args.args[0].sizes, sizes)
+
+    @patch.object(bench, "run")
+    def test_invalid_settings(self, run):
         for flags in (
             ["--sizes", "1", "1"], ["--sizes", "0"], ["--sizes", "268435457"],
+            ["--sizes", "1", "--sizes", "1"], ["--sizes", "0", "--sizes", "3000"],
             ["--trials", "0"], ["--trials", "10001"], ["--warmup", "-1"], ["--warmup", "1001"],
         ):
             with self.subTest(flags=flags), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                bench.main(self.args + flags)
+                bench.main(["--out", str(self.out), *flags])
+        run.assert_not_called()
         self.assertFalse(self.out.exists())

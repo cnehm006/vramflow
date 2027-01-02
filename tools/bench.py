@@ -247,12 +247,15 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
     parser.add_argument("--binary", type=Path, default=Path("build/vramflow-transfer"),
                         help="benchmark executable relative to the repository root")
-    parser.add_argument("--sizes", type=int, nargs="+", default=[4096, 1048576, 16777216],
-                        help="distinct transfer sizes in bytes, 1..268435456")
+    default_sizes = [4096, 1048576, 16777216]
+    parser.add_argument("--sizes", type=int, nargs="+", action="extend",
+                        help=f"distinct transfer sizes in bytes, 1..268435456, repeatable (default: {default_sizes})")
     parser.add_argument("--trials", type=int, default=20, help="measured samples per configuration, 1..10000")
     parser.add_argument("--warmup", type=int, default=4, help="discarded iterations per configuration, 0..1000")
     parser.add_argument("--power-note", default="unspecified", help="public-safe power conditions, no identifiers")
     args = parser.parse_args(argv)
+    if args.sizes is None:
+        args.sizes = default_sizes
     if not all(1 <= size <= 268435456 for size in args.sizes) or len(set(args.sizes)) != len(args.sizes):
         parser.error("sizes must be distinct and in 1..268435456 bytes")
     if not 1 <= args.trials <= 10000 or not 0 <= args.warmup <= 1000:
