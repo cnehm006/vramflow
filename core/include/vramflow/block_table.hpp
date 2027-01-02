@@ -64,8 +64,12 @@ private:
     };
     std::vector<Entry> entries_;
     std::vector<std::size_t> vacant_, host_, device_;
+    // A tournament tree over physical device slots. Each internal node
+    // holds the oldest eligible entry in its subtree, with the winner at 1.
+    std::vector<std::size_t> lru_;
     std::uint64_t clock_ = 0;
 
+    void update_lru(std::size_t index) noexcept;
     const Entry& lookup(BlockId id) const;
     Entry& resident(BlockId id);
     Slot take(Tier tier);

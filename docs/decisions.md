@@ -73,13 +73,20 @@ Every move holds one slot in each pool. The smaller pool sets the maximum number
 - A successful `poll` or `wait` commits the destination. A pending poll leaves the ticket usable. `cancel` waits for completion and keeps the original data.
 - A full pool rejects the request without changing the block. CUDA execution errors stop further use of the store. `close` drains both streams before releasing the pools.
 
-Calls share a mutex, including waits. A thread can queue multiple transfers before waiting, but a blocked caller holds up other callers. LRU selection scans the table and returns a snapshot. Keep victim selection and submission under one scheduler's control. A later improvement could separate the wait from the lock if profiling shows contention.
+Calls share a mutex, including waits. A thread can queue multiple transfers before waiting, but a blocked caller holds up other callers. LRU selection returns a snapshot. Keep victim selection and submission under one scheduler's control.
+
+The original LRU lookup scanned both pools. A tournament tree now stores the
+oldest eligible device block at its root. Lookup takes constant time. A touch
+or eligibility change updates at most one path through the tree, logarithmic
+in the device capacity. Unpinning or cancelling restores the original age.
+The index costs two `size_t` entries per device slot and none per host slot.
+The host-only inference pool never asks for an eviction victim.
 
 If two callers try to retire the same ticket, the first successful wait, poll or
 cancellation consumes it. The other caller gets an expired-ticket error. A
 poll that reports pending leaves ownership unchanged. The GPU tests race a
 wait against a cancellation and exercise both possible choices of the smaller
-tier in pools with two and five slots. CI separately checks 25,000 seeded
+tier in pools with two and five slots. CI separately checks 30,000 seeded
 allocator operations against a list-based eviction model under AddressSanitizer
 and UndefinedBehaviorSanitizer. Those sanitizers cover host code only.
 

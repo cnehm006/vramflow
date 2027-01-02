@@ -3,9 +3,12 @@
 #include <atomic>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace vramflow {
 namespace {
+constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+
 void validate_tier(Tier tier) {
     if (tier != Tier::host && tier != Tier::device)
         throw std::invalid_argument("unknown memory tier");
@@ -36,6 +39,7 @@ BlockTable::BlockTable(std::size_t host_slots, std::size_t device_slots) {
     fill_indices(vacant_, entries_.size());
     fill_indices(host_, host_slots);
     fill_indices(device_, device_slots);
+    lru_.resize(2 * device_slots, none);
 }
 
 std::size_t BlockTable::free_slots(Tier tier) const {
@@ -64,6 +68,7 @@ BlockId BlockTable::allocate(Tier tier) {
     const auto index = vacant_.back();
     vacant_.pop_back();
     entries_[index] = {{slot, std::nullopt, 0, ++clock_}, generation, 0};
+    update_lru(index);
     return {index, generation};
 }
 
@@ -88,6 +93,7 @@ void BlockTable::release(BlockId id) {
     if (entry.info.pins) throw std::logic_error("cannot release a pinned block");
     give_back(entry.info.location);
     entry.generation = 0;
+    update_lru(id.index);
     vacant_.push_back(id.index);
 }
 
@@ -95,31 +101,49 @@ void BlockTable::pin(BlockId id) {
     auto& pins = resident(id).info.pins;
     if (pins == std::numeric_limits<std::size_t>::max())
         throw std::overflow_error("pin count overflow");
-    ++pins;
+    if (++pins == 1) update_lru(id.index);
 }
 
 void BlockTable::unpin(BlockId id) {
     auto& pins = resident(id).info.pins;
     if (!pins) throw std::logic_error("block has no pins");
-    --pins;
+    if (--pins == 0) update_lru(id.index);
 }
 
 void BlockTable::touch(BlockId id) {
     auto& info = resident(id).info;
     info.last_use = ++clock_;
+    if (!info.pins) update_lru(id.index);
+}
+
+void BlockTable::update_lru(std::size_t index) noexcept {
+    const auto& entry = entries_[index];
+    const auto& info = entry.info;
+    if (info.location.tier != Tier::device) return;
+
+    // Unpin and cancellation restore the original age. A queue that always
+    // appends newly eligible blocks would choose a different victim.
+    auto node = lru_.size() / 2 + info.location.index;
+    lru_[node] = entry.generation && !info.pins && !info.pending ? index : none;
+    const auto older = [&](std::size_t a, std::size_t b) {
+        if (a == none) return b;
+        if (b == none) return a;
+        return std::pair{entries_[a].info.last_use, a} <
+               std::pair{entries_[b].info.last_use, b} ? a : b;
+    };
+    while (node > 1) {
+        node /= 2;
+        const auto winner = older(lru_[2 * node], lru_[2 * node + 1]);
+        // A touched winner may keep its index but lose higher in the tree.
+        if (lru_[node] == winner && winner != index) break;
+        lru_[node] = winner;
+    }
 }
 
 std::optional<BlockId> BlockTable::lru_device() const {
-    std::optional<BlockId> oldest;
-    for (std::size_t i = 0; i < entries_.size(); ++i) {
-        const auto& entry = entries_[i];
-        const auto& info = entry.info;
-        if (!entry.generation || info.location.tier != Tier::device || info.pins || info.pending)
-            continue;
-        if (!oldest || info.last_use < entries_[oldest->index].info.last_use)
-            oldest = BlockId{i, entry.generation};
-    }
-    return oldest;
+    if (lru_.empty() || lru_[1] == none) return std::nullopt;
+    const auto index = lru_[1];
+    return BlockId{index, entries_[index].generation};
 }
 
 Transfer BlockTable::begin_move(BlockId id) {
@@ -129,6 +153,7 @@ Transfer BlockTable::begin_move(BlockId id) {
         throw std::overflow_error("transfer sequence exhausted");
     const auto source = entry.info.location.tier;
     entry.info.pending = take(source == Tier::host ? Tier::device : Tier::host);
+    update_lru(id.index);
     return {id, ++entry.attempt};
 }
 
@@ -150,5 +175,6 @@ void BlockTable::finish(Transfer op, bool commit) {
         give_back(*before.pending);
     }
     info.pending.reset();
+    update_lru(op.id.index);
 }
 } // namespace vramflow

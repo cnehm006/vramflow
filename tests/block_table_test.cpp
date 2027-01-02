@@ -85,6 +85,52 @@ void eviction_order() {
     check(table.lru_device() == b);
 }
 
+void restored_eviction_age() {
+    // The oldest eligible block can be on either side of an uneven tree.
+    BlockTable table(4, 5);
+    auto a = table.allocate(device);
+    auto upload = table.allocate(host);
+    auto b = table.allocate(device);
+    auto c = table.allocate(device);
+    auto d = table.allocate(device);
+    auto e = table.allocate(device);
+    table.pin(c);
+    table.pin(d);
+    table.pin(e);
+    // A still wins its subtree after a touch, but B is now older overall.
+    table.touch(a);
+    check(table.lru_device() == b);
+    const auto age = table.info(b).last_use;
+    const auto down = table.begin_move(b);
+    check(table.lru_device() == a);
+    table.unpin(e);
+    check(table.lru_device() == e);
+    table.finish(down, false);
+    check(table.info(b).last_use == age && table.lru_device() == b);
+
+    table.pin(b);
+    table.pin(b);
+    table.unpin(b);
+    check(table.lru_device() == e);
+    table.unpin(b);
+    check(table.info(b).last_use == age && table.lru_device() == b);
+    table.touch(c);  // A pinned block may acquire a new age before unpin.
+    table.unpin(c);
+    table.finish(table.begin_move(b), true);
+    const auto up = table.begin_move(upload);
+    check(table.lru_device() == e);
+    table.finish(up, true);
+    check(table.info(upload).location.tier == device);
+    table.release(e);
+    check(table.lru_device() == a);
+    table.release(a);
+    check(table.lru_device() == c);
+    table.release(c);
+    check(table.lru_device() == upload);
+    table.unpin(d);
+    check(table.lru_device() == d);
+}
+
 void reservation_and_retry() {
     BlockTable table(2, 1);
     auto a = table.allocate(host);
@@ -276,6 +322,7 @@ int main() {
     try {
         slot_reuse();
         eviction_order();
+        restored_eviction_age();
         reservation_and_retry();
         expired_tickets();
         interleaved_copies();
@@ -284,6 +331,7 @@ int main() {
         mixed_operations(1, 1);
         mixed_operations(2, 5);
         mixed_operations(5, 2);
+        mixed_operations(17, 33);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
