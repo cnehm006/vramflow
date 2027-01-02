@@ -75,6 +75,14 @@ Every move holds one slot in each pool. The smaller pool sets the maximum number
 
 Calls share a mutex, including waits. A thread can queue multiple transfers before waiting, but a blocked caller holds up other callers. LRU selection scans the table and returns a snapshot. Keep victim selection and submission under one scheduler's control. A later improvement could separate the wait from the lock if profiling shows contention.
 
+If two callers try to retire the same ticket, the first successful wait, poll or
+cancellation consumes it. The other caller gets an expired-ticket error. A
+poll that reports pending leaves ownership unchanged. The GPU tests race a
+wait against a cancellation and exercise both possible choices of the smaller
+tier in pools with two and five slots. CI separately checks 25,000 seeded
+allocator operations against a list-based eviction model under AddressSanitizer
+and UndefinedBehaviorSanitizer. Those sanitizers cover host code only.
+
 ## Measure the transfer path before designing eviction
 
 Dense decoding reads historical keys and values for every attention layer. An old block can be needed on the next token. A useful first prediction is the next layer in the forward pass. The existing [Transformers offloaded cache](https://huggingface.co/docs/transformers/en/kv_cache#cache-offloading) already prefetches the next layer.

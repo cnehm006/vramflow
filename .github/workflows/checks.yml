@@ -11,6 +11,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check allocation and payload tests with sanitizers
+        run: |
+          cmake -S . -B build-cpu -DVRAMFLOW_CUDA=OFF -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-D_GLIBCXX_ASSERTIONS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-cpu
+          ctest --test-dir build-cpu --output-on-failure
       - name: Run Python tests with a tiny CPU model
         env:
           OMP_NUM_THREADS: 2

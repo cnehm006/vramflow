@@ -1,5 +1,6 @@
 #include "vramflow/block_store.hpp"
 
+#include <barrier>
 #include <cstddef>
 #include <future>
 #include <iostream>
@@ -110,6 +111,60 @@ void cancel_and_reuse(Tier source, Tier target) {
     check(store.info(id).location.tier == target && store.read(id) == a, "retry after cancel failed");
 }
 
+void unequal_pools(Tier small) {
+    // Only two events exist. Force the large tier's slot indices above
+    // both event indices, with one transfer active in each direction.
+    const auto large = small == Tier::host ? Tier::device : Tier::host;
+    BlockStore store(bytes, small == Tier::host ? 2 : 5, small == Tier::host ? 5 : 2);
+    for (unsigned i = 0; i < 3; ++i) store.put(large, pattern(i));
+    const auto a = store.put(small, pattern(10));
+    const auto b = store.put(large, pattern(11));
+    const auto first = store.submit(a);
+    const auto second = store.submit(b);
+    const auto dest = store.info(a).pending;
+    check(dest && dest->index >= 2 && store.info(b).location.index >= 2,
+          "test did not reach high slot indices");
+    check(!store.free_slots(small) && !store.free_slots(large), "wrong reservation count");
+    store.cancel(second);
+    const auto retry = store.submit(b);
+    rejects<std::logic_error>([&] { (void)store.poll(second); }, "old poll consumed the retry");
+    store.wait(retry);
+    store.wait(first);
+    check(store.info(a).location.tier == large && store.read(a) == pattern(10), "bad large slot");
+    check(store.info(b).location.tier == small && store.read(b) == pattern(11), "bad small slot");
+    check(store.free_slots(small) == 1 && store.free_slots(large) == 1, "lost a staging slot");
+}
+
+void competing_completions() {
+    BlockStore store(bytes, 1, 1);
+    const auto data = pattern(12);
+    const auto id = store.put(Tier::host, data);
+    for (int i = 0; i < 16; ++i) {
+        const auto from = store.info(id).location.tier;
+        const auto ticket = store.submit(id);
+        std::barrier ready(2);
+        auto retire = [&](bool commit) {
+            ready.arrive_and_wait();
+            try {
+                if (commit) store.wait(ticket);
+                else store.cancel(ticket);
+                return true;
+            } catch (const std::logic_error&) {
+                return false;
+            }
+        };
+        auto other = std::async(std::launch::async, retire, false);
+        const bool committed = retire(true);
+        check(committed != other.get(), "a ticket must be consumed exactly once");
+        const auto after = store.info(id);
+        check(!after.pending && (after.location.tier != from) == committed,
+              "the losing caller changed ownership");
+        check(store.read(id) == data, "competing completions changed bytes");
+        check(store.free_slots(Tier::host) + store.free_slots(Tier::device) == 1,
+              "competing completions changed capacity");
+    }
+}
+
 void concurrent_reuse() {
     constexpr unsigned workers = 4;
     BlockStore store(bytes, workers, workers);
@@ -150,6 +205,9 @@ int main() {
         opposite_transfers();
         cancel_and_reuse(Tier::host, Tier::device);
         cancel_and_reuse(Tier::device, Tier::host);
+        unequal_pools(Tier::host);
+        unequal_pools(Tier::device);
+        competing_completions();
         concurrent_reuse();
         close_with_pending_work();
     } catch (const std::exception& e) {
