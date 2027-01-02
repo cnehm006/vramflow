@@ -20,7 +20,7 @@ The first release targets a single NVIDIA GPU, one small transformer and lossles
 - [x] Build [bounded host and device pools](decisions.md#moving-blocks-between-the-two-pools). Test stale handles, out-of-memory recovery, cancellation, shutdown and eviction during transfers.
 - [x] Demonstrate safe asynchronous movement and [compare traces against synchronous movement](../results/blocks-01/).
 
-**Review.** In the 1 MiB trace, why did each offload path reserve three device slots for two resident blocks? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
+**Review.** With two resident blocks, why does the asynchronous path need a third device slot? When could the blocking path reuse the victim's slot? Explain what a successful transfer event tells us and what the timing data cannot establish about model throughput.
 
 ## 3. Validate inference · weeks 4–5
 

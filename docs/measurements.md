@@ -15,9 +15,23 @@ For each combination, two independent transfers supply the timings in a single C
 
 The synchronous call uses the default stream. The asynchronous call uses a nonblocking stream. Allocation, touching pages, poisoning destinations, the other leg of the round trip, and byte comparison happen outside timing. Every destination starts filled with `0xff`, which the test pattern excludes. For device-to-host trials the source is loaded before timing. For host-to-device trials a blocking copy returns the data for verification afterward. Each copy completes before any buffer is reused.
 
+Both benchmarks now vary the payload between passes and tag each 256-byte region. The original archived runs used patterns that repeated at some offsets, including 256 and 65,536. A copy from the wrong offset could pass a byte comparison if the two regions were identical. This is a limitation of those checks, not evidence that an actual copy failed.
+
 **Why measure return and completion separately?** The host can return after staging a pageable transfer. An asynchronous API may also block while the driver prepares a copy. The timing split captures what happened on this machine. See [CUDA synchronization behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/api-sync-behavior.html) and [NVIDIA's timing guidance](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#timing).
 
 ## Read the results
+
+Use a fresh output folder. Both Python runners accept `--binary` relative to the
+repository root. They record the binary's SHA-256 digest, check it again
+before writing CSVs, and reject changes in the reported hardware or build
+across a sweep. The digest identifies the executable, while `git_sha` records
+the checkout. Rebuild after source changes. A matching digest alone cannot
+prove which source produced a binary.
+
+For new captures, check `metadata.json` for `status: complete`. Launch errors,
+nonzero exits and invalid data leave a failure record. The runners omit raw
+stderr, but include the power note and command arguments. Keep these public-safe.
+The archived blocks-01 captures predate the status and digest fields.
 
 - `h2d` moves bytes from host RAM to GPU memory. `d2h` reverses that direction.
 - For each sample, decimal GB/s equals one-way bytes divided by completion microseconds and then by 1,000. Report the median of these per-sample rates. MiB and GiB use powers of two.
@@ -39,7 +53,9 @@ This benchmark serializes transfers. It does not measure overlap with attention,
 | `sync_lru` | 3 | 3 | Copy the victim out, wait, then copy the requested block in. |
 | `async_lru` | 3 | 3 | Submit the two copies on separate streams, then wait for both completion events. |
 
-Each LRU pool reserves one of its three slots for staging. That lets both source blocks remain valid until their copies finish. With 1 MiB blocks the two paths each use 3 MiB of device memory and 3 MiB of pinned RAM for payloads. The resident control needs 4 MiB on the device. These counts exclude the benchmark's reference data, CUDA context and bookkeeping.
+Both LRU modes budget a spare slot per tier. The asynchronous path needs both spares because both source blocks must remain valid until their copies finish. The blocking path can reuse the outgoing device slot once the first copy completes. With 1 MiB blocks the two paths each allocate 3 MiB of device memory and 3 MiB of pinned RAM for payloads. The resident control needs 4 MiB on the device. These counts exclude the benchmark's reference data, CUDA context and bookkeeping.
+
+Before the warm-ups, one unreported replay per mode checks the requested block and any outgoing victim after each step. This verification replay also runs with `--warmup 0`. Timed trials check every block at the end so extra readbacks do not affect subsequent steps. The original blocks-01 runs used end-of-trial byte checks only.
 
 The host timer starts before lookup and stops when the block is resident. A hit only touches metadata. Each miss transfers two full blocks. On asynchronous misses, `submit_us` measures the time through the second submission. `complete_us` includes the waits. The next request starts after both transfers finish.
 

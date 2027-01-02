@@ -1,6 +1,7 @@
 // Replay the same logical requests with resident data and with two LRU slots.
 #include "vramflow/block_store.hpp"
 #include "device_info.hpp"
+#include "pattern.hpp"
 
 #include <algorithm>
 #include <array>
@@ -61,7 +62,7 @@ struct Sample {
     int victim;
 };
 
-void replay(Mode mode, int trial, const Payloads& data) {
+void replay(Mode mode, int trial, const Payloads& data, bool check_steps) {
     const bool resident = mode == Mode::gpu_only;
     const auto bytes = data.front().size();
     // Both LRU modes get one spare slot per tier for incoming copies.
@@ -103,9 +104,16 @@ void replay(Mode mode, int trial, const Payloads& data) {
             store.free_slots(Tier::host) != (resident ? 0u : 1u) ||
             store.free_slots(Tier::device) != (resident ? 0u : 1u))
             throw std::runtime_error("incorrect residency or slot count");
+
+        // Only the separate verification replay reads between requests.
+        // Reading the newest GPU block and the outgoing host block preserves
+        // the ordering of the two device residents.
+        if (check_steps && (store.read(id) != data[requests[i]] ||
+                            (victim && store.read(*victim) != data[sample.victim])))
+            throw std::runtime_error("wrong bytes at step " + std::to_string(i + 1));
     }
 
-    // Reading the data can update recency. Do it only after the last request.
+    // All runs check the final placement and contents of every block.
     for (std::size_t i = 0; i < ids.size(); ++i) {
         const auto expected = resident || i == 0 || i == 2 ? Tier::device : Tier::host;
         if (store.info(ids[i]).location.tier != expected || store.read(ids[i]) != data[i])
@@ -132,12 +140,17 @@ void run(Options opt) {
     Payloads data;
     for (std::size_t block = 0; block < data.size(); ++block) {
         data[block].resize(opt.bytes);
-        for (std::size_t i = 0; i < data[block].size(); ++i)
-            data[block][i] = std::byte((31 * block + 73 * i + (i >> 8) + (i >> 16)) & 255);
+        benchmark::fill_pattern(data[block], block);
     }
+    unsigned pass = 0;
+    const auto run_one = [&](Mode mode, int trial, bool check_steps) {
+        for (auto& block : data) benchmark::stamp_pattern(block, pass++);
+        replay(mode, trial, data, check_steps);
+    };
+    for (const auto mode : modes) run_one(mode, -opt.warmup, true);
     for (int round = 0; round < opt.warmup + opt.trials; ++round) {
         for (std::size_t i = 0; i < modes.size(); ++i)
-            replay(modes[(round + i) % modes.size()], round - opt.warmup + 1, data);
+            run_one(modes[(round + i) % modes.size()], round - opt.warmup + 1, false);
     }
     std::cout.flush();
     if (!std::cout) throw std::runtime_error("could not write trace CSV");

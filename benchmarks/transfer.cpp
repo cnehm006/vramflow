@@ -1,5 +1,6 @@
 // Measure one completed copy at a time. Every sample gets an independent byte check.
 #include "device_info.hpp"
+#include "pattern.hpp"
 
 #include <algorithm>
 #include <array>
@@ -113,16 +114,12 @@ public:
         CUDA(cudaStreamCreateWithFlags(&stream.value, cudaStreamNonBlocking));
         CUDA(cudaEventCreate(&start.value));
         CUDA(cudaEventCreate(&stop.value));
-        // Reserve 0xff for poisoning. No valid byte can match an untouched destination.
-        for (std::size_t i = 0; i < bytes; ++i)
-            expected[i] = static_cast<Byte>((i * 131u + (i >> 8) + (i >> 17) + (i >> 24)) % 255);
+        benchmark::fill_pattern(std::as_writable_bytes(std::span{expected}));
     }
 
     Timings sample(Route route, int index, bool event_pass) {
         auto* host = route.pinned ? static_cast<Byte*>(pinned.value) : pageable.data();
-        expected.front() = static_cast<Byte>((index * 19 + 1) % 255);
-        expected[bytes / 2] = static_cast<Byte>((index * 31 + 2) % 255);
-        expected.back() = static_cast<Byte>((index * 47 + 3) % 255);
+        benchmark::stamp_pattern(std::as_writable_bytes(std::span{expected}), index);
         std::memcpy(host, expected.data(), bytes);
         // Poison destinations so a skipped copy cannot pass on stale contents.
         constexpr int poison = 0xff;
